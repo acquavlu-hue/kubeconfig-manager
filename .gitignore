@@ -7,3 +7,6 @@ coverage/
 .env
 .env.*
 artifacts/
+src-tauri/target/
+src-tauri/binaries/
+src-tauri/gen/

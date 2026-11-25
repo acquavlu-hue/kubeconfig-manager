@@ -27,219 +27,335 @@
   outline-offset: 2px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    color: #e1ede6;
-    background: #101714;
-    --sidebar: #131e1a;
-    --border: #32453c;
-    --surface: #19251f;
-    --surface-muted: #151f1a;
-    --surface-raised: #22322a;
-    --surface-hover: #283c32;
-    --surface-active: #254437;
-    --muted: #a6bbb0;
-    --teal: #8cdbb7;
-    --warning: #f0c49e;
-    --warning-surface: #32251e;
-    --warning-border: #624832;
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  color: #e1ede6;
+  background: #101714;
+  --sidebar: #131e1a;
+  --border: #32453c;
+  --surface: #19251f;
+  --surface-muted: #151f1a;
+  --surface-raised: #22322a;
+  --surface-hover: #283c32;
+  --surface-active: #254437;
+  --muted: #a6bbb0;
+  --teal: #8cdbb7;
+  --warning: #f0c49e;
+  --warning-surface: #32251e;
+  --warning-border: #624832;
+}
 
-  ::selection {
-    background: #37674f;
-    color: #fff;
-  }
+:where(:root[data-theme="dark"]) ::selection {
+  background: #37674f;
+  color: #fff;
+}
 
-  .topbar, .detail-panel, .table-head, .modal-footer, .modal-tabs,
-  .folder-picker, .folder-explanation, .upload-zone {
-    background: var(--surface-muted);
-    border-color: var(--border);
-  }
+:where(:root[data-theme="dark"]) .topbar,
+:where(:root[data-theme="dark"]) .detail-panel,
+:where(:root[data-theme="dark"]) .table-head,
+:where(:root[data-theme="dark"]) .modal-footer,
+:where(:root[data-theme="dark"]) .modal-tabs,
+:where(:root[data-theme="dark"]) .folder-picker,
+:where(:root[data-theme="dark"]) .folder-explanation,
+:where(:root[data-theme="dark"]) .upload-zone {
+  background: var(--surface-muted);
+  border-color: var(--border);
+}
 
-  .workspace, .tray-tip, .context-list, .vault-card, .command-list,
-  .settings-card, .folder-header, .modal {
-    background: var(--surface);
-    border-color: var(--border);
-  }
+:where(:root[data-theme="dark"]) .workspace,
+:where(:root[data-theme="dark"]) .tray-tip,
+:where(:root[data-theme="dark"]) .context-list,
+:where(:root[data-theme="dark"]) .vault-card,
+:where(:root[data-theme="dark"]) .command-list,
+:where(:root[data-theme="dark"]) .settings-card,
+:where(:root[data-theme="dark"]) .folder-header,
+:where(:root[data-theme="dark"]) .modal {
+  background: var(--surface);
+  border-color: var(--border);
+}
 
-  .sidebar, .version, .list-toolbar, .list-footer, .command-item, .settings-note,
-  .stats > div {
-    border-color: var(--border);
-  }
+:where(:root[data-theme="dark"]) .sidebar,
+:where(:root[data-theme="dark"]) .version,
+:where(:root[data-theme="dark"]) .list-toolbar,
+:where(:root[data-theme="dark"]) .list-footer,
+:where(:root[data-theme="dark"]) .command-item,
+:where(:root[data-theme="dark"]) .settings-note,
+:where(:root[data-theme="dark"]) .stats > div {
+  border-color: var(--border);
+}
 
-  .nav-count, .workspace-avatar, .avatar, kbd, .namespace-tag, .context-symbol,
-  .detail-symbol, .code-line, .path-display, .coming-badge, .modal-icon,
-  .tray-tip kbd, .search-box kbd, .vault-art > span, .upload-zone > div {
-    background: var(--surface-raised);
-    border-color: var(--border);
-    color: var(--muted);
-  }
+:where(:root[data-theme="dark"]) .nav-count,
+:where(:root[data-theme="dark"]) .workspace-avatar,
+:where(:root[data-theme="dark"]) .avatar,
+:where(:root[data-theme="dark"]) kbd,
+:where(:root[data-theme="dark"]) .namespace-tag,
+:where(:root[data-theme="dark"]) .context-symbol,
+:where(:root[data-theme="dark"]) .detail-symbol,
+:where(:root[data-theme="dark"]) .code-line,
+:where(:root[data-theme="dark"]) .path-display,
+:where(:root[data-theme="dark"]) .coming-badge,
+:where(:root[data-theme="dark"]) .modal-icon,
+:where(:root[data-theme="dark"]) .tray-tip kbd,
+:where(:root[data-theme="dark"]) .search-box kbd,
+:where(:root[data-theme="dark"]) .vault-art > span,
+:where(:root[data-theme="dark"]) .upload-zone > div {
+  background: var(--surface-raised);
+  border-color: var(--border);
+  color: var(--muted);
+}
 
-  .brand, h1, .detail-name, .topbar strong, .stats strong, .empty-state h3,
-  .detail-placeholder h3, .vault-card h2, .command-item h3, .settings-card h3,
-  .folder-header-info strong, .folder-explanation strong, .folder-picker strong,
-  .modal h2, .upload-zone h3, .context-name > strong, dd {
-    color: #e1ede6;
-  }
+:where(:root[data-theme="dark"]) .brand,
+:where(:root[data-theme="dark"]) h1,
+:where(:root[data-theme="dark"]) .detail-name,
+:where(:root[data-theme="dark"]) .topbar strong,
+:where(:root[data-theme="dark"]) .stats strong,
+:where(:root[data-theme="dark"]) .empty-state h3,
+:where(:root[data-theme="dark"]) .detail-placeholder h3,
+:where(:root[data-theme="dark"]) .vault-card h2,
+:where(:root[data-theme="dark"]) .command-item h3,
+:where(:root[data-theme="dark"]) .settings-card h3,
+:where(:root[data-theme="dark"]) .folder-header-info strong,
+:where(:root[data-theme="dark"]) .folder-explanation strong,
+:where(:root[data-theme="dark"]) .folder-picker strong,
+:where(:root[data-theme="dark"]) .modal h2,
+:where(:root[data-theme="dark"]) .upload-zone h3,
+:where(:root[data-theme="dark"]) .context-name > strong,
+:where(:root[data-theme="dark"]) dd {
+  color: #e1ede6;
+}
 
-  .brand > div > span, .workspace small, .workspace > svg, .nav-label,
-  .nav-item, .tray-tip p, .tray-tip > svg, .local-status, .local-pill, .version,
-  .topbar, .eyebrow, h1 + p, .stats > div > span, .stats > div > svg,
-  .stats-hint, .table-head, .context-name > small, .list-footer,
-  .detail-heading, .detail-heading > svg, .detail-status, .detail-fields dt,
-  .namespace-form > label, .endpoint, .detail-fields dd code,
-  .detail-placeholder, .detail-placeholder p, .empty-state p, .file-footer,
-  .file-footer > span:nth-child(2), .file-footer > svg, .file-footer > button,
-  .vault-card > p, .vault-steps .muted, .command-item p, .code-line > span,
-  .settings-card p, .settings-note, .settings-note code, .modal-subtitle,
-  .modal-tabs > button, .upload-zone p, .upload-zone > span, .field-label,
-  .field-label > span, .field-label small, .manual-fields details, .import-note,
-  .import-note > svg, .folder-nav-heading, .folder-header-info > code,
-  .folder-header-info small, .folder-picker code, .checkbox-label,
-  .folder-explanation p, .isolated-shell-note, .search-box > svg, .row-state,
-  .favorite-button {
-    color: var(--muted);
-  }
+:where(:root[data-theme="dark"]) .brand > div > span,
+:where(:root[data-theme="dark"]) .workspace small,
+:where(:root[data-theme="dark"]) .workspace > svg,
+:where(:root[data-theme="dark"]) .nav-label,
+:where(:root[data-theme="dark"]) .nav-item,
+:where(:root[data-theme="dark"]) .tray-tip p,
+:where(:root[data-theme="dark"]) .tray-tip > svg,
+:where(:root[data-theme="dark"]) .local-status,
+:where(:root[data-theme="dark"]) .local-pill,
+:where(:root[data-theme="dark"]) .version,
+:where(:root[data-theme="dark"]) .topbar,
+:where(:root[data-theme="dark"]) .eyebrow,
+:where(:root[data-theme="dark"]) h1 + p,
+:where(:root[data-theme="dark"]) .stats > div > span,
+:where(:root[data-theme="dark"]) .stats > div > svg,
+:where(:root[data-theme="dark"]) .stats-hint,
+:where(:root[data-theme="dark"]) .table-head,
+:where(:root[data-theme="dark"]) .context-name > small,
+:where(:root[data-theme="dark"]) .list-footer,
+:where(:root[data-theme="dark"]) .detail-heading,
+:where(:root[data-theme="dark"]) .detail-heading > svg,
+:where(:root[data-theme="dark"]) .detail-status,
+:where(:root[data-theme="dark"]) .detail-fields dt,
+:where(:root[data-theme="dark"]) .namespace-form > label,
+:where(:root[data-theme="dark"]) .endpoint,
+:where(:root[data-theme="dark"]) .detail-fields dd code,
+:where(:root[data-theme="dark"]) .detail-placeholder,
+:where(:root[data-theme="dark"]) .detail-placeholder p,
+:where(:root[data-theme="dark"]) .empty-state p,
+:where(:root[data-theme="dark"]) .file-footer,
+:where(:root[data-theme="dark"]) .file-footer > span:nth-child(2),
+:where(:root[data-theme="dark"]) .file-footer > svg,
+:where(:root[data-theme="dark"]) .file-footer > button,
+:where(:root[data-theme="dark"]) .vault-card > p,
+:where(:root[data-theme="dark"]) .vault-steps .muted,
+:where(:root[data-theme="dark"]) .command-item p,
+:where(:root[data-theme="dark"]) .code-line > span,
+:where(:root[data-theme="dark"]) .settings-card p,
+:where(:root[data-theme="dark"]) .settings-note,
+:where(:root[data-theme="dark"]) .settings-note code,
+:where(:root[data-theme="dark"]) .modal-subtitle,
+:where(:root[data-theme="dark"]) .modal-tabs > button,
+:where(:root[data-theme="dark"]) .upload-zone p,
+:where(:root[data-theme="dark"]) .upload-zone > span,
+:where(:root[data-theme="dark"]) .field-label,
+:where(:root[data-theme="dark"]) .field-label > span,
+:where(:root[data-theme="dark"]) .field-label small,
+:where(:root[data-theme="dark"]) .manual-fields details,
+:where(:root[data-theme="dark"]) .import-note,
+:where(:root[data-theme="dark"]) .import-note > svg,
+:where(:root[data-theme="dark"]) .folder-nav-heading,
+:where(:root[data-theme="dark"]) .folder-header-info > code,
+:where(:root[data-theme="dark"]) .folder-header-info small,
+:where(:root[data-theme="dark"]) .folder-picker code,
+:where(:root[data-theme="dark"]) .checkbox-label,
+:where(:root[data-theme="dark"]) .folder-explanation p,
+:where(:root[data-theme="dark"]) .isolated-shell-note,
+:where(:root[data-theme="dark"]) .search-box > svg,
+:where(:root[data-theme="dark"]) .row-state,
+:where(:root[data-theme="dark"]) .favorite-button {
+  color: var(--muted);
+}
 
-  .logo, .heading-dot, .detail-status.active, .row-state.is-active,
-  .vault-steps, .code-line > code, .section-heading > svg, .backup-card > svg,
-  .file-footer > button:hover {
-    color: var(--teal);
-  }
+:where(:root[data-theme="dark"]) .logo,
+:where(:root[data-theme="dark"]) .heading-dot,
+:where(:root[data-theme="dark"]) .detail-status.active,
+:where(:root[data-theme="dark"]) .row-state.is-active,
+:where(:root[data-theme="dark"]) .vault-steps,
+:where(:root[data-theme="dark"]) .code-line > code,
+:where(:root[data-theme="dark"]) .section-heading > svg,
+:where(:root[data-theme="dark"]) .backup-card > svg,
+:where(:root[data-theme="dark"]) .file-footer > button:hover {
+  color: var(--teal);
+}
 
-  .nav-item.active, .context-row.selected, .context-symbol.active,
-  .modal-tabs > button.active, .already-active {
-    background: var(--surface-active);
-    border-color: #3c6350;
-    color: var(--teal);
-  }
+:where(:root[data-theme="dark"]) .nav-item.active,
+:where(:root[data-theme="dark"]) .context-row.selected,
+:where(:root[data-theme="dark"]) .context-symbol.active,
+:where(:root[data-theme="dark"]) .modal-tabs > button.active,
+:where(:root[data-theme="dark"]) .already-active {
+  background: var(--surface-active);
+  border-color: #3c6350;
+  color: var(--teal);
+}
 
-  .nav-item:hover, .context-row:hover {
-    background: var(--surface-hover);
-  }
+:where(:root[data-theme="dark"]) .nav-item:hover,
+:where(:root[data-theme="dark"]) .context-row:hover {
+  background: var(--surface-hover);
+}
 
-  .nav-item.active:hover, .context-row.selected:hover {
-    background: var(--surface-active);
-  }
+:where(:root[data-theme="dark"]) .nav-item.active:hover,
+:where(:root[data-theme="dark"]) .context-row.selected:hover {
+  background: var(--surface-active);
+}
 
-  .button.primary {
-    color: #10251a;
-    background: #8cdbb7;
-    border-color: #8cdbb7;
-    box-shadow: none;
-  }
+:where(:root[data-theme="dark"]) .button.primary {
+  color: #10251a;
+  background: #8cdbb7;
+  border-color: #8cdbb7;
+  box-shadow: none;
+}
 
-  .button.primary:hover:not(:disabled) {
-    background: #a6e7ca;
-    box-shadow: none;
-  }
+:where(:root[data-theme="dark"]) .button.primary:hover:not(:disabled) {
+  background: #a6e7ca;
+  box-shadow: none;
+}
 
-  .button.secondary, .shell-banner button, .theme-field select {
-    color: #e1ede6;
-    background: var(--surface-raised);
-    border-color: var(--border);
-    box-shadow: none;
-  }
+:where(:root[data-theme="dark"]) .button.secondary,
+:where(:root[data-theme="dark"]) .shell-banner button,
+:where(:root[data-theme="dark"]) .theme-field select {
+  color: #e1ede6;
+  background: var(--surface-raised);
+  border-color: var(--border);
+  box-shadow: none;
+}
 
-  .button.secondary:hover:not(:disabled), .shell-banner button:hover {
-    background: var(--surface-hover);
-  }
+:where(:root[data-theme="dark"]) .button.secondary:hover:not(:disabled),
+:where(:root[data-theme="dark"]) .shell-banner button:hover {
+  background: var(--surface-hover);
+}
 
-  .button.quiet, .detail-actions .button.quiet, .icon-button {
-    color: var(--muted);
-  }
+:where(:root[data-theme="dark"]) .button.quiet,
+:where(:root[data-theme="dark"]) .detail-actions .button.quiet,
+:where(:root[data-theme="dark"]) .icon-button {
+  color: var(--muted);
+}
 
-  .button.quiet:hover, .detail-actions .button.quiet:hover,
-  .icon-button:hover:not(:disabled) {
-    color: var(--teal);
-  }
+:where(:root[data-theme="dark"]) .button.quiet:hover,
+:where(:root[data-theme="dark"]) .detail-actions .button.quiet:hover,
+:where(:root[data-theme="dark"]) .icon-button:hover:not(:disabled) {
+  color: var(--teal);
+}
 
-  .icon-button:hover:not(:disabled) {
-    background: var(--surface-hover);
-  }
+:where(:root[data-theme="dark"]) .icon-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
 
-  .refresh-button {
-    border-color: var(--border);
-  }
+:where(:root[data-theme="dark"]) .refresh-button {
+  border-color: var(--border);
+}
 
-  .favorite-button.is-favorite, .favorite-button:hover {
-    color: #e9c878;
-  }
+:where(:root[data-theme="dark"]) .favorite-button.is-favorite,
+:where(:root[data-theme="dark"]) .favorite-button:hover {
+  color: #e9c878;
+}
 
-  .current-card {
-    background: #1a392e;
-    box-shadow: inset 0 0 0 1px #345e4c;
-  }
+:where(:root[data-theme="dark"]) .current-card {
+  background: #1a392e;
+  box-shadow: inset 0 0 0 1px #345e4c;
+}
 
-  .current-meta, .current-right > span + span {
-    color: #b0cdbf;
-  }
+:where(:root[data-theme="dark"]) .current-meta,
+:where(:root[data-theme="dark"]) .current-right > span + span {
+  color: #b0cdbf;
+}
 
-  .info-note, .shell-banner, .isolated-actions, .folder-header-icon, .toast {
-    background: #1e352a;
-    border-color: #3c5b4c;
-    color: #bcddcb;
-  }
+:where(:root[data-theme="dark"]) .info-note,
+:where(:root[data-theme="dark"]) .shell-banner,
+:where(:root[data-theme="dark"]) .isolated-actions,
+:where(:root[data-theme="dark"]) .folder-header-icon,
+:where(:root[data-theme="dark"]) .toast {
+  background: #1e352a;
+  border-color: #3c5b4c;
+  color: #bcddcb;
+}
 
-  .info-note code {
-    background: var(--surface-raised);
-  }
+:where(:root[data-theme="dark"]) .info-note code {
+  background: var(--surface-raised);
+}
 
-  .empty-graphic {
-    color: var(--muted);
-    background: radial-gradient(var(--surface-raised) 50%, transparent 52%);
-  }
+:where(:root[data-theme="dark"]) .empty-graphic {
+  color: var(--muted);
+  background: radial-gradient(var(--surface-raised) 50%, transparent 52%);
+}
 
-  .empty-graphic:before {
-    border-color: var(--border);
-  }
+:where(:root[data-theme="dark"]) .empty-graphic:before {
+  border-color: var(--border);
+}
 
-  .empty-graphic svg + svg {
-    color: var(--teal);
-  }
+:where(:root[data-theme="dark"]) .empty-graphic svg + svg {
+  color: var(--teal);
+}
 
-  .vault-art {
-    background: radial-gradient(var(--surface-active), var(--surface-muted));
-    border-color: var(--border);
-    color: var(--teal);
-  }
+:where(:root[data-theme="dark"]) .vault-art {
+  background: radial-gradient(var(--surface-active), var(--surface-muted));
+  border-color: var(--border);
+  color: var(--teal);
+}
 
-  .modal-backdrop {
-    background: #070e0ac9;
-  }
+:where(:root[data-theme="dark"]) .modal-backdrop {
+  background: #070e0ac9;
+}
 
-  .modal {
-    box-shadow: 0 25px 90px #0008;
-  }
+:where(:root[data-theme="dark"]) .modal {
+  box-shadow: 0 25px 90px #0008;
+}
 
-  .namespace-form > div, .folder-rename input,
-  .field-label input, .field-label textarea, .field-label .yaml-input {
-    background: var(--surface-muted);
-    border-color: var(--border);
-    color: #e1ede6;
-  }
+:where(:root[data-theme="dark"]) .namespace-form > div,
+:where(:root[data-theme="dark"]) .folder-rename input,
+:where(:root[data-theme="dark"]) .field-label input,
+:where(:root[data-theme="dark"]) .field-label textarea,
+:where(:root[data-theme="dark"]) .field-label .yaml-input {
+  background: var(--surface-muted);
+  border-color: var(--border);
+  color: #e1ede6;
+}
 
-  .search-box input, .namespace-form input {
-    color: #e1ede6;
-  }
+:where(:root[data-theme="dark"]) .search-box input,
+:where(:root[data-theme="dark"]) .namespace-form input {
+  color: #e1ede6;
+}
 
-  .search-box input::placeholder, .field-label input::placeholder,
-  .field-label textarea::placeholder {
-    color: var(--muted);
-  }
+:where(:root[data-theme="dark"]) .search-box input::placeholder,
+:where(:root[data-theme="dark"]) .field-label input::placeholder,
+:where(:root[data-theme="dark"]) .field-label textarea::placeholder {
+  color: var(--muted);
+}
 
-  .checkbox-label input {
-    accent-color: var(--teal);
-  }
+:where(:root[data-theme="dark"]) .checkbox-label input {
+  accent-color: var(--teal);
+}
 
-  .error-banner, .toast.error, .modal-error, .folder-problems {
-    color: var(--warning);
-    background: var(--warning-surface);
-    border-color: var(--warning-border);
-  }
+:where(:root[data-theme="dark"]) .error-banner,
+:where(:root[data-theme="dark"]) .toast.error,
+:where(:root[data-theme="dark"]) .modal-error,
+:where(:root[data-theme="dark"]) .folder-problems {
+  color: var(--warning);
+  background: var(--warning-surface);
+  border-color: var(--warning-border);
+}
 
-  .folder-inline-error, .folder-header-actions > span {
-    color: var(--warning);
-  }
+:where(:root[data-theme="dark"]) .folder-inline-error,
+:where(:root[data-theme="dark"]) .folder-header-actions > span {
+  color: var(--warning);
 }

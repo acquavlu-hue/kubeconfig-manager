@@ -40,3 +40,22 @@ function icon(size, tray) {
 }
 await writeFile('dist/tray.png', icon(64, true));
 await writeFile('dist/icon.png', icon(512, false));
+
+const small = icon(128, false);
+const icoHeader = Buffer.alloc(22);
+icoHeader.writeUInt16LE(1, 2); // ICO type
+icoHeader.writeUInt16LE(1, 4); // One image
+icoHeader[6] = icoHeader[7] = 128;
+icoHeader.writeUInt16LE(1, 10);
+icoHeader.writeUInt16LE(32, 12);
+icoHeader.writeUInt32LE(small.length, 14);
+icoHeader.writeUInt32LE(icoHeader.length, 18);
+await writeFile('dist/icon.ico', Buffer.concat([icoHeader, small]));
+
+const large = icon(512, false);
+const icnsHeader = Buffer.alloc(16);
+icnsHeader.write('icns', 0);
+icnsHeader.writeUInt32BE(icnsHeader.length + large.length, 4);
+icnsHeader.write('ic09', 8); // 512 × 512 PNG
+icnsHeader.writeUInt32BE(8 + large.length, 12);
+await writeFile('dist/icon.icns', Buffer.concat([icnsHeader, large]));

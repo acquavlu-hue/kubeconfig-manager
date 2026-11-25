@@ -18,8 +18,8 @@ Per una prova dei pacchetti, esegui **Actions → Build desktop → Run workflow
 Quando la versione, il codice e la licenza di progetto sono su `main`, crea il tag dello stesso commit. Per la versione attuale:
 
 ```sh
-git tag -a v0.3.0 -m 'KubeContext 0.3.0'
-git push origin v0.3.0
+git tag -a v0.4.0 -m 'KubeContext 0.4.0'
+git push origin v0.4.0
 ```
 
 Il tag deve coincidere con `package.json`. GitHub Actions esegue test, build e controlli licenze, poi prepara questi asset nella release in bozza:
@@ -29,11 +29,11 @@ Il tag deve coincidere con `package.json`. GitHub Actions esegue test, build e c
 | macOS Apple Silicon e Intel | `KubeContext-<versione>-mac-arm64.dmg`, `KubeContext-<versione>-mac-x64.dmg` e i rispettivi `.zip` |
 | Windows x64 | `KubeContext-<versione>-win-x64.zip` |
 | Linux x64 | `KubeContext-<versione>-linux-x64.tar.gz` |
-| Tutti | `SHA256SUMS.txt`, `THIRD-PARTY-NOTICES.txt`, `DEPENDENCIES.json`, `FFmpeg-source.tar.gz` |
+| Tutti | `SHA256SUMS.txt`, inventari npm e Rust, avvisi di licenza e sorgenti dei crate MPL |
 
-Windows e Linux usano archivi portatili per tenere la prima distribuzione circoscritta al runtime Electron e ai file di KubeContext. Il workflow genera pacchetti senza firma di distribuzione. Per una distribuzione firmata, configura identità di firma e notarizzazione sui runner pertinenti e verifica gli asset risultanti. [Firma dei pacchetti Electron](https://www.electron.build/code-signing)
+Windows e Linux usano archivi portatili con il binario Tauri, il backend e Node.js. Il workflow genera pacchetti senza firma di distribuzione. Per una distribuzione firmata, configura identità di firma e notarizzazione sui runner pertinenti e verifica gli asset risultanti. [Distribuzione Tauri](https://v2.tauri.app/distribute/)
 
-Prima di premere **Publish release**, verifica i pacchetti e gli avvisi dei componenti nativi per ogni piattaforma. La pipeline allega il sorgente FFmpeg con le patch applicate e il codice Electron dello stesso tag. Se altri componenti inclusi richiedono sorgenti corrispondenti, aggiungili alla bozza e aggiorna `SHA256SUMS.txt`. Per le release successive aggiorna la versione di `package.json` e `package-lock.json` prima di creare il tag. [Verifica licenze](licenze.md) · [Gestione delle release GitHub](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
+Prima di premere **Publish release**, prova l’avvio di ogni pacchetto e verifica gli avvisi. Per le release successive aggiorna la versione in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml` e `src-tauri/Cargo.lock` prima di creare il tag. [Verifica licenze](licenze.md) · [Gestione delle release GitHub](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
 
 ## Anteprima del sito
 

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "KubeContext",
+  "version": "../package.json",
+  "identifier": "dev.kubecontext.manager",
+  "build": {
+    "beforeDevCommand": "npm run dev:frontend",
+    "beforeBuildCommand": "npm run build:desktop",
+    "devUrl": "http://127.0.0.1:5173",
+    "frontendDist": "../dist/renderer"
+  },
+  "app": {
+    "windows": [
+      { "label": "main", "title": "KubeContext", "width": 1240, "height": 820, "minWidth": 960, "minHeight": 680 }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost http://127.0.0.1:5173 ws://127.0.0.1:5173; img-src 'self' data:; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "macOS": { "minimumSystemVersion": "12.0" },
+    "icon": ["../dist/icon.png", "../dist/icon.ico", "../dist/icon.icns"],
+    "externalBin": ["binaries/kcm-node"],
+    "resources": {
+      "../dist/backend.cjs": "backend.cjs",
+      "../dist/licenses/": "licenses/"
+    }
+  }
+}

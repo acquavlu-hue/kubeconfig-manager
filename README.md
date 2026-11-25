@@ -9,25 +9,24 @@ App desktop per macOS, Windows e Linux per gestire i contesti Kubernetes da fine
 Le release pubblicate sono disponibili nella [pagina GitHub Releases](https://github.com/acquavlu-hue/kubeconfig-manager/releases), insieme alle note di versione e a `SHA256SUMS.txt`. La CLI si installa separatamente con `npm link` come indicato sotto.
 
 - **macOS.** Scegli `arm64` per Apple Silicon o `x64` per Intel. Apri il DMG o estrai lo ZIP e trascina `KubeContext.app` in Applicazioni.
-- **Windows x64.** Estrai lo ZIP e avvia `KubeContext.exe` dalla cartella estratta.
-- **Linux x64.** Estrai l’archivio `tar.gz` e avvia `kubecontext-manager` dalla cartella estratta. Il runtime richiede le librerie di sistema di Electron.
+- **Windows x64.** Estrai lo ZIP e avvia `KubeContext.exe` dalla cartella estratta. È richiesto Microsoft Edge WebView2.
+- **Linux x64.** Estrai l’archivio `tar.gz` e avvia `./kubecontext` dalla cartella estratta. Sono richiesti WebKitGTK 4.1, GTK 3 e il supporto AppIndicator per la tray.
 
 ### Da sorgente
 
-Richiede Node.js **22.12+** e npm. Consigliato Node.js 24 LTS.
+Il desktop richiede Node.js **22.12+**, npm, Rust stabile e gli strumenti nativi della piattaforma. La CLI richiede Node.js e npm. [Prerequisiti Tauri](https://v2.tauri.app/start/prerequisites/)
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Il primo `npm ci` scarica anche il runtime Electron. Se il download è stato saltato, eseguire `npx install-electron`. In sviluppo il renderer si aggiorna automaticamente; dopo modifiche al processo main o al core riavviare `npm run dev`.
+La prima build desktop scarica le dipendenze Rust e il binario ufficiale Node.js per il processo che gestisce i kubeconfig. Il renderer si aggiorna automaticamente in sviluppo. Riavvia `npm run dev` dopo una modifica al core TypeScript.
 
 Per usare la build di produzione:
 
 ```sh
-npm run build
-npm start
+npm run dist
 ```
 
 ## Funzionalità
@@ -205,11 +204,11 @@ Per ripristinare un backup, uscire dall’app e copiare il backup sul file origi
 npm test           # core e CLI: esclusivamente file temporanei
 npm run build     # controllo TypeScript e build di tutti i componenti
 npm run licenses  # inventario npm e avvisi di distribuzione in dist/licenses/
-npm run test:e2e  # dopo la build, avvia Electron e verifica UI, CLI, tray e isolamento
+npm run test:e2e  # dopo npm run dist, verifica il core desktop con il runtime incluso
 npm run package   # cartella app per il sistema corrente, in release/
 npm run dist      # pacchetti scaricabili per il sistema corrente
 ```
 
-Lo smoke test usa un workspace temporaneo e crea screenshot in `artifacts/`. La pipeline GitHub Actions prepara una release in bozza quando viene inviato un tag `vX.Y.Z` coerente con `package.json`. Per firme, verifica dei binari e messa online del sito consulta la [guida alla pubblicazione](docs/pubblicazione.md).
+Lo smoke test usa un workspace temporaneo e verifica la condivisione della configurazione tra il desktop e la CLI. La pipeline GitHub Actions prepara una release in bozza quando viene inviato un tag `vX.Y.Z` coerente con `package.json`. Per firme, verifica dei binari e pubblicazione del sito consulta la [guida alla pubblicazione](docs/pubblicazione.md).
 
 Per orientarti nel codice, consulta la [guida all’architettura](docs/architettura.md).

@@ -3,12 +3,11 @@ import { version } from '../../package.json';
 import { ArrowDownToLine, ArrowRight, Check, CheckCheck, ChevronRight, CircleDot, Command, Copy, FileCode2, FolderOpen, GitBranch, Hexagon, KeyRound, Layers3, LoaderCircle, LockKeyhole, Palette, Plus, RefreshCw, Search, Server, Settings2, ShieldCheck, Star, Terminal, Upload, X } from 'lucide-react';
 import { FolderHeader, FolderModal } from './Folders';
 import { Modal } from './Modal';
+import { applyTheme, desktop } from './desktop';
 import { shellQuote } from '../shared/shell-quote';
-import type { AddContextInput, WorkspaceContext, DesktopAPI, ImportResult, Reply, ThemePreference, WorkspaceSnapshot } from '../shared/types';
+import type { AddContextInput, WorkspaceContext, ImportResult, Reply, ThemePreference, WorkspaceSnapshot } from '../shared/types';
 
-declare global { interface Window { kcm?: DesktopAPI } }
 type Page = 'contexts' | 'favorites' | 'vault' | 'cli' | 'settings';
-const api = () => { if (!window.kcm) throw new Error('Apri l’app desktop con npm run dev oppure npm start.'); return window.kcm; };
 async function unwrap<T>(promise: Promise<Reply<T>>): Promise<T> {
   const result = await promise;
   if ('error' in result) throw new Error(result.error);
@@ -35,12 +34,13 @@ export default function App() {
   const search = useRef<HTMLInputElement>(null);
   const notify = useCallback((message: string, error = false) => setToast({ message, error }), []);
   const reload = useCallback(async () => {
-    try { setState(await unwrap(api().snapshot())); setLoadError(''); }
+    try { setState(await unwrap(desktop.snapshot())); setLoadError(''); }
     catch (error) { setLoadError(errorText(error)); }
     finally { setLoaded(true); }
   }, []);
-  useEffect(() => { void reload(); return window.kcm?.onChanged(() => { void reload(); }); }, [reload]);
-  useEffect(() => window.kcm?.onAddRequested(() => setModal(current => current ?? 'add')), []);
+  useEffect(() => { void reload(); return desktop.onChanged(() => { void reload(); }); }, [reload]);
+  useEffect(() => desktop.onAddRequested(() => setModal(current => current ?? 'add')), []);
+  useEffect(() => desktop.onError(message => notify(message, true)), [notify]);
   useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 6500); return () => clearTimeout(id); }, [toast]);
   useEffect(() => {
     if (modal) return;
@@ -59,30 +59,30 @@ export default function App() {
 
   const switchTo = async (id: string) => {
     setBusy(true);
-    try { const result = await unwrap(api().switchContext(id)); setState(result); notify(`Contesto attivo: ${result.current}`); }
+    try { const result = await unwrap(desktop.switchContext(id)); setState(result); notify(`Contesto attivo: ${result.current}`); }
     catch (error) { notify(errorText(error), true); }
     finally { setBusy(false); }
   };
   const openShell = async (id: string) => {
     setOpeningShell(id);
-    try { const result = await unwrap(api().openShell(id)); notify(`Shell isolata aperta: ${result.label}. Il contesto locale è invariato.`); }
+    try { const result = await unwrap(desktop.openShell(id)); notify(`Shell isolata aperta: ${result.label}. Il contesto locale è invariato.`); }
     catch (error) { notify(errorText(error), true); }
     finally { setOpeningShell(''); }
   };
   const favorite = async (id: string) => {
-    try { setState(await unwrap(api().favorite(id))); }
+    try { setState(await unwrap(desktop.favorite(id))); }
     catch (error) { notify(errorText(error), true); }
   };
   const chooseConfig = async () => {
-    try { const result = await unwrap(api().chooseConfig()); if (result) { setState(result); setLoadError(''); setSelected(''); notify('Kubeconfig selezionato.'); } }
+    try { const result = await unwrap(desktop.chooseConfig()); if (result) { setState(result); setLoadError(''); setSelected(''); notify('Kubeconfig selezionato.'); } }
     catch (error) { notify(errorText(error), true); }
   };
   const copy = async (value: string) => {
-    try { await navigator.clipboard.writeText(value); notify('Copiato negli appunti.'); }
+    try { await unwrap(desktop.copyText(value)); notify('Copiato negli appunti.'); }
     catch { notify('Impossibile accedere agli appunti.', true); }
   };
   const nav = (id: Page, title: string, icon: React.ReactNode, end?: React.ReactNode) => <button className={`nav-item ${page === id && (id !== 'contexts' || !scopedFolder) ? 'active' : ''}`} onClick={() => { setPage(id); if (id === 'contexts') { setScope('all'); setSelected(''); } }}>{icon}<span>{title}</span>{end}</button>;
-  const revealFolder = async (id: string) => { try { await unwrap(api().revealFolder(id)); } catch (error) { notify(errorText(error), true); } };
+  const revealFolder = async (id: string) => { try { await unwrap(desktop.revealFolder(id)); } catch (error) { notify(errorText(error), true); } };
   const selectFolder = (id: string) => { setScope(id); setSelected(''); setQuery(''); setPage('contexts'); };
   const terminalCommand = platformShell() === 'powershell' ? 'kcm env --shell powershell | Invoke-Expression' : 'eval "$(kcm env)"';
 
@@ -114,7 +114,7 @@ export default function App() {
         {loadError && <div className="error-banner" role="alert"><div><strong>Impossibile leggere il kubeconfig</strong><span>{loadError}</span></div><button className="button secondary" onClick={chooseConfig}>Scegli file</button><button className="icon-button" aria-label="Riprova" onClick={reload}><RefreshCw size={16} /></button></div>}
         {(page === 'contexts' || page === 'favorites') && <>
           <div className="page-heading"><div><div className="eyebrow">KUBERNETES, SENZA ATTRITO</div><h1>{page === 'favorites' ? 'I tuoi preferiti' : scopedFolder?.name ?? 'I tuoi contesti'}<span className="heading-dot">.</span></h1><p>Passa al cluster giusto e riprendi da dove eri rimasto.</p></div><div className="heading-actions"><button className="button secondary" onClick={() => setModal('folder')}><FolderOpen size={16} />Collega cartella</button>{scopedFolder?.kind === 'filesystem' ? <button className="button primary" onClick={() => revealFolder(scopedFolder.id)}><FolderOpen size={17} />Apri cartella</button> : <button className="button primary" onClick={() => setModal('add')}><Plus size={17} />Aggiungi contesto</button>}</div></div>
-          {scopedFolder && <FolderHeader folder={scopedFolder} onReveal={() => revealFolder(scopedFolder.id)} onRename={async name => { setState(await unwrap(api().renameFolder(scopedFolder.id, name))); }} onRemove={async () => { setState(await unwrap(api().removeFolder(scopedFolder.id))); setScope('all'); setSelected(''); notify('Cartella scollegata. Nessun file eliminato.'); }} />}
+          {scopedFolder && <FolderHeader folder={scopedFolder} onReveal={() => revealFolder(scopedFolder.id)} onRename={async name => { setState(await unwrap(desktop.renameFolder(scopedFolder.id, name))); }} onRemove={async () => { setState(await unwrap(desktop.removeFolder(scopedFolder.id))); setScope('all'); setSelected(''); notify('Cartella scollegata. Nessun file eliminato.'); }} />}
           {problems.length > 0 && <details className="folder-problems"><summary>{problems.length} {problems.length === 1 ? 'problema di lettura' : 'problemi di lettura'} · Gli altri kubeconfig restano disponibili</summary>{problems.map((issue, index) => <div key={index}><strong>{issue.folderName}</strong><code>{issue.path}</code><span>{issue.message}</span></div>)}</details>}
 
           <section className="current-card" aria-label="Contesto attivo">
@@ -136,7 +136,7 @@ export default function App() {
               </div>)}</div>}
               <div className="list-footer"><span>{filtered.length} {filtered.length === 1 ? 'contesto' : 'contesti'}{query ? ` su ${contexts.length}` : ''}</span><span>Doppio clic per attivare<ArrowRight size={12} /></span></div>
             </section>
-            <aside className="detail-panel">{detail ? <ContextDetail key={detail.id + detail.namespace} context={detail} active={detail.id === state?.currentId} busy={busy} openingShell={openingShell !== ''} onShell={() => openShell(detail.id)} onCopyShell={() => copy(contextCommand(detail, 'shell'))} onSwitch={() => switchTo(detail.id)} onNamespace={async namespace => { try { setState(await unwrap(api().setNamespace(detail.id, namespace))); notify('Namespace aggiornato.'); } catch (error) { notify(errorText(error), true); } }} onCopy={() => copy(contextCommand(detail))} /> : <div className="detail-placeholder"><CircleDot size={24} /><h3>Ogni dettaglio al suo posto</h3><p>Seleziona un contesto per vedere cluster, endpoint e namespace.</p></div>}</aside>
+            <aside className="detail-panel">{detail ? <ContextDetail key={detail.id + detail.namespace} context={detail} active={detail.id === state?.currentId} busy={busy} openingShell={openingShell !== ''} onShell={() => openShell(detail.id)} onCopyShell={() => copy(contextCommand(detail, 'shell'))} onSwitch={() => switchTo(detail.id)} onNamespace={async namespace => { try { setState(await unwrap(desktop.setNamespace(detail.id, namespace))); notify('Namespace aggiornato.'); } catch (error) { notify(errorText(error), true); } }} onCopy={() => copy(contextCommand(detail))} /> : <div className="detail-placeholder"><CircleDot size={24} /><h3>Ogni dettaglio al suo posto</h3><p>Seleziona un contesto per vedere cluster, endpoint e namespace.</p></div>}</aside>
           </div>
           <div className="file-footer"><FileCode2 size={14} /><span>KUBECONFIG</span><button title={state?.activePath} onClick={() => setPage('settings')}>{state ? shortPath(state.activePath) : 'In attesa di configurazione'}</button><span className="footer-spacer" /><span className="status-dot" />{state?.exists ? 'File locale' : 'Creato al primo import'}</div>
         </>}
@@ -155,12 +155,12 @@ export default function App() {
           ['Abilita il completamento zsh', 'source <(kcm completion zsh)', 'Disponibile anche per bash e fish.'],
         ].map(([title, command, hint]) => <div className="command-item" key={title}><div><h3>{title}</h3><p>{hint}</p></div><div className="code-line"><span>$</span><code>{command}</code><button className="icon-button" aria-label={`Copia ${title}`} onClick={() => copy(command)}><Copy size={15} /></button></div></div>)}</section></>}
 
-        {page === 'settings' && <><PageHeading eyebrow="IL TUO WORKSPACE" title="Tutto sotto controllo." description="Il file standard e le cartelle clienti restano separati." /><AppearanceSettings notify={notify} /><section className="settings-card"><div className="section-heading"><FileCode2 size={21} /><div><h3>Kubeconfig standard</h3><p>L’app modifica questo file. Anche kubectl lo userà se punta allo stesso percorso.</p></div></div><code className="path-display">{state?.path || 'Nessun file selezionato'}</code><div className="button-row"><button className="button secondary" onClick={chooseConfig}><FolderOpen size={16} />Scegli un altro file</button><button className="button quiet" onClick={async () => { try { await unwrap(api().revealConfig()); } catch (error) { notify(errorText(error), true); } }}>Mostra nella cartella<ArrowRight size={15} /></button></div><div className="settings-note">Il file scelto qui o con <code>kcm path</code> è condiviso tra app e CLI. <code>--kubeconfig</code> (CLI) e <code>KCM_KUBECONFIG</code> hanno precedenza. Prima di fissare un file Standard, KubeContext usa il singolo file indicato in <code>KUBECONFIG</code> o il percorso predefinito <code>~/.kube/config</code>.</div></section><section className="settings-card backup-card"><ShieldCheck size={23} /><div><h3>Un backup prima di ogni modifica</h3><p>I backup vengono salvati accanto al kubeconfig con suffisso <code>.backup-…</code>. Kubeconfig e backup sono scritti con permessi privati sui sistemi POSIX. I backup possono contenere credenziali: gestiscili come il file originale.</p></div></section><section className="settings-card backup-card"><Command size={23} /><div><h3>Sempre a portata di mano</h3><p>Chiudendo la finestra, KubeContext resta nella barra di sistema. Usa <kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} ⇧ K</kbd> per riaprirlo, oppure il menu tray per cambiare contesto. Per terminare l’app usa “Esci”.</p></div></section></>}
+        {page === 'settings' && <><PageHeading eyebrow="IL TUO WORKSPACE" title="Tutto sotto controllo." description="Il file standard e le cartelle clienti restano separati." /><AppearanceSettings notify={notify} /><section className="settings-card"><div className="section-heading"><FileCode2 size={21} /><div><h3>Kubeconfig standard</h3><p>L’app modifica questo file. Anche kubectl lo userà se punta allo stesso percorso.</p></div></div><code className="path-display">{state?.path || 'Nessun file selezionato'}</code><div className="button-row"><button className="button secondary" onClick={chooseConfig}><FolderOpen size={16} />Scegli un altro file</button><button className="button quiet" onClick={async () => { try { await unwrap(desktop.revealConfig()); } catch (error) { notify(errorText(error), true); } }}>Mostra nella cartella<ArrowRight size={15} /></button></div><div className="settings-note">Il file scelto qui o con <code>kcm path</code> è condiviso tra app e CLI. <code>--kubeconfig</code> (CLI) e <code>KCM_KUBECONFIG</code> hanno precedenza. Prima di fissare un file Standard, KubeContext usa il singolo file indicato in <code>KUBECONFIG</code> o il percorso predefinito <code>~/.kube/config</code>.</div></section><section className="settings-card backup-card"><ShieldCheck size={23} /><div><h3>Un backup prima di ogni modifica</h3><p>I backup vengono salvati accanto al kubeconfig con suffisso <code>.backup-…</code>. Kubeconfig e backup sono scritti con permessi privati sui sistemi POSIX. I backup possono contenere credenziali: gestiscili come il file originale.</p></div></section><section className="settings-card backup-card"><Command size={23} /><div><h3>Sempre a portata di mano</h3><p>Chiudendo la finestra, KubeContext resta nella barra di sistema. Usa <kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} ⇧ K</kbd> per riaprirlo, oppure il menu tray per cambiare contesto. Per terminare l’app usa “Esci”.</p></div></section></>}
       </div>
     </main>
     {toast && <div inert={modal !== null} className={`toast ${toast.error ? 'error' : ''}`} role={toast.error ? 'alert' : 'status'}>{toast.error ? <CircleDot size={18} /> : <Check size={18} />}<span>{toast.message}</span><button className="icon-button" aria-label="Chiudi messaggio" onClick={() => setToast(null)}><X size={15} /></button></div>}
-    {modal === 'add' && <AddModal onClose={() => setModal(null)} onDone={async result => { const updated = await unwrap(api().snapshot()); setState(updated); setModal(null); setPage('contexts'); setScope('standard'); if (result.added[0]) setSelected(updated.contexts.find(context => context.folderId === 'standard' && context.name === result.added[0])?.id ?? ''); notify(result.added.length ? `${result.added.length} ${result.added.length === 1 ? 'contesto aggiunto' : 'contesti aggiunti'}. Scegli quale attivare.` : 'I contesti importati sono già presenti.'); }} />}
-    {modal === 'folder' && <FolderModal onClose={() => setModal(null)} onPick={() => unwrap(api().pickFolder())} onAdd={async (name, path, recursive) => { const updated = await unwrap(api().addFolder(name, path, recursive)); setState(updated); setModal(null); const folder = updated.folders.find(item => item.name === name.trim()); if (folder) selectFolder(folder.id); notify('Cartella collegata. I kubeconfig restano separati.'); }} />}
+    {modal === 'add' && <AddModal onClose={() => setModal(null)} onDone={async result => { const updated = await unwrap(desktop.snapshot()); setState(updated); setModal(null); setPage('contexts'); setScope('standard'); if (result.added[0]) setSelected(updated.contexts.find(context => context.folderId === 'standard' && context.name === result.added[0])?.id ?? ''); notify(result.added.length ? `${result.added.length} ${result.added.length === 1 ? 'contesto aggiunto' : 'contesti aggiunti'}. Scegli quale attivare.` : 'I contesti importati sono già presenti.'); }} />}
+    {modal === 'folder' && <FolderModal onClose={() => setModal(null)} onPick={() => unwrap(desktop.pickFolder())} onAdd={async (name, path, recursive) => { const updated = await unwrap(desktop.addFolder(name, path, recursive)); setState(updated); setModal(null); const folder = updated.folders.find(item => item.name === name.trim()); if (folder) selectFolder(folder.id); notify('Cartella collegata. I kubeconfig restano separati.'); }} />}
   </div>;
 }
 
@@ -172,14 +172,15 @@ function AppearanceSettings({ notify }: { notify(message: string, error?: boolea
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!window.kcm) return;
-    unwrap(window.kcm.getTheme()).then(setTheme).catch(error => notify(errorText(error), true));
+    unwrap(desktop.getTheme()).then(setTheme).catch(error => notify(errorText(error), true));
   }, [notify]);
 
   async function changeTheme(preference: ThemePreference) {
     setSaving(true);
     try {
-      setTheme(await unwrap(api().setTheme(preference)));
+      const updated = await unwrap(desktop.setTheme(preference));
+      applyTheme(updated);
+      setTheme(updated);
     } catch (error) {
       notify(errorText(error), true);
     } finally {
@@ -227,7 +228,7 @@ function AddModal({ onClose, onDone }: { onClose(): void; onDone(result: ImportR
   const submit = async (event: React.FormEvent) => {
     event.preventDefault(); setBusy(true); setError('');
     try {
-      const result = tab === 'file' ? await unwrap(api().importFile(prefix)) : tab === 'paste' ? await unwrap(api().importText(content, prefix)) : await unwrap(api().addContext(input));
+      const result = tab === 'file' ? await unwrap(desktop.importFile(prefix)) : tab === 'paste' ? await unwrap(desktop.importText(content, prefix)) : await unwrap(desktop.addContext(input));
       if (result) await onDone(result);
     } catch (error) { setError(errorText(error)); }
     finally { setBusy(false); }

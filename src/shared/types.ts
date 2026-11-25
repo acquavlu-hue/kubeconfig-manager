@@ -66,6 +66,8 @@ export interface DesktopAPI {
   removeFolder(id: string): Promise<Reply<WorkspaceSnapshot>>;
   revealFolder(id: string): Promise<Reply<void>>;
   openShell(id: string): Promise<Reply<{ label: string; shell: string }>>;
+  copyText(text: string): Promise<Reply<void>>;
   onChanged(callback: () => void): () => void;
   onAddRequested(callback: () => void): () => void;
+  onError(callback: (message: string) => void): () => void;
 }

@@ -62,10 +62,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux WebView dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev libssl-dev
       - name: Package for current platform
-        run: npm run dist -- --${{ matrix.arch }}
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist
+      - run: npm run test:e2e
       - name: Collect expected packages
         shell: bash
         env:
@@ -75,8 +80,8 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
-          for notice in LICENSE.electron.txt LICENSES.chromium.html THIRD-PARTY-NOTICES.txt DEPENDENCIES.json; do
-            test -n "$(find release -path "*/licenses/$notice" -size +0c -print -quit)"
+          for notice in LICENSE.KubeContext.txt LICENSE.node.txt THIRD-PARTY-NOTICES.txt DEPENDENCIES.json RUST-NOTICES.txt RUST-DEPENDENCIES.json; do
+            test -s "dist/licenses/$notice"
           done
           mkdir release-assets
           for format in $FORMATS; do
@@ -85,8 +90,13 @@ jobs:
             cp "$asset" release-assets/
           done
           if [[ "$PLATFORM" == linux ]]; then
-            cp dist/licenses/{DEPENDENCIES.json,THIRD-PARTY-NOTICES.txt} release-assets/
+            cp dist/licenses/{DEPENDENCIES.json,THIRD-PARTY-NOTICES.txt,LICENSE.node.txt} release-assets/
+            if [[ -d dist/licenses/sources ]]; then
+              cp dist/licenses/sources/*.crate release-assets/
+            fi
           fi
+          cp "dist/licenses/RUST-DEPENDENCIES.json" "release-assets/RUST-DEPENDENCIES-$PLATFORM-$ARCH.json"
+          cp "dist/licenses/RUST-NOTICES.txt" "release-assets/RUST-NOTICES-$PLATFORM-$ARCH.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: KubeContext-${{ matrix.platform }}-${{ matrix.arch }}
@@ -101,16 +111,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: KubeContext-*
           path: release-assets
           merge-multiple: true
-      - name: Bundle corresponding FFmpeg source
-        run: bash scripts/bundle-ffmpeg-source.sh release-assets/FFmpeg-source.tar.gz
       - name: Create draft release with checksums
         shell: bash
         working-directory: release-assets
@@ -120,7 +125,9 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          sha256sum -- KubeContext-* FFmpeg-source.tar.gz DEPENDENCIES.json THIRD-PARTY-NOTICES.txt > SHA256SUMS.txt
+          shopt -s nullglob
+          assets=(KubeContext-* RUST-DEPENDENCIES-* RUST-NOTICES-* DEPENDENCIES.json THIRD-PARTY-NOTICES.txt LICENSE.node.txt *.crate)
+          sha256sum -- "${assets[@]}" > SHA256SUMS.txt
           gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes \
             --title "KubeContext $RELEASE_TAG" \
-            KubeContext-* FFmpeg-source.tar.gz DEPENDENCIES.json THIRD-PARTY-NOTICES.txt SHA256SUMS.txt
+            "${assets[@]}" SHA256SUMS.txt
