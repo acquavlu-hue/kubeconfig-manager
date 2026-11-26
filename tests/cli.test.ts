@@ -4,6 +4,7 @@ import { access, mkdtemp, mkdir, realpath, rm, readFile, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import { join, resolve, delimiter } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { parse } from 'yaml';
 import { shellQuote } from '../src/shared/shell-quote';
 
@@ -16,6 +17,39 @@ function cli(args: string[], input?: string, extraEnv: Record<string, string> = 
     env: { ...process.env, KCM_KUBECONFIG: join(root, 'config'), KCM_SETTINGS: join(root, 'settings.json'), ...extraEnv },
   });
 }
+
+test('CLI k9s and inspect use managed binaries, explicit isolation and readonly defaults; propagate exit codes', { skip: process.platform === 'win32' }, async () => {
+  const settingsPath = join(root, 'operations-settings.json');
+  const source = join(root, 'operations-config');
+  const tools = join(root, 'managed-tools');
+  await writeFile(source, 'apiVersion: v1\nkind: Config\nclusters:\n- name: c\n  cluster:\n    server: https://example.invalid\ncontexts:\n- name: prod\n  context:\n    cluster: c\n    namespace: original\ncurrent-context: prod\n');
+  const before = await readFile(source, 'utf8');
+  const binary = '#!/bin/sh\nprintf "SESSION:%s\\n" "$KUBECONFIG"\nprintf "ARG:%s\\n" "$@"\nexit 19\n';
+  for (const name of ['kubectl', 'k9s']) {
+    const directory = join(tools, name, 'v1.0.0'); await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, name), binary, { mode: 0o700 });
+    await writeFile(join(directory, 'installation.json'), JSON.stringify({ name, version: 'v1.0.0', platform: process.platform, arch: process.arch, binarySha256: createHash('sha256').update(binary).digest('hex') }));
+  }
+  const settings = JSON.stringify({ tools: { kubectl: 'v1.0.0', k9s: 'v1.0.0' } });
+  await writeFile(settingsPath, settings);
+  const env = { KCM_SETTINGS: settingsPath, KCM_TOOLS_DIR: tools };
+  const run = (args: string[]) => cli([...args, '--kubeconfig', source], undefined, env);
+  const readonly = run(['k9s', 'prod', '--namespace', 'payments']);
+  assert.equal(readonly.status, 19, readonly.stderr);
+  assert.match(readonly.stdout, /ARG:--readonly\n/); assert.match(readonly.stdout, /ARG:payments\n/);
+  assert.equal(readonly.stdout.includes(`ARG:${source}`), false);
+  const path = readonly.stdout.split('\n').find(line => line.startsWith('SESSION:'))!.slice(8);
+  await assert.rejects(access(path));
+  const full = run(['k9s', 'prod', '--full-access']);
+  assert.equal(full.status, 19, full.stderr); assert.equal(full.stdout.includes('--readonly'), false);
+  const logs = run(['inspect', 'prod', '--action', 'logs', '--name', 'api-123', '--container', 'web', '--follow']);
+  assert.equal(logs.status, 19, logs.stderr); assert.match(logs.stdout, /ARG:logs\n/); assert.match(logs.stdout, /ARG:--follow=true/);
+  assert.equal(run(['inspect', 'prod', '--action', 'delete']).status, 1);
+  assert.equal(await readFile(source, 'utf8'), before);
+  assert.equal(await readFile(settingsPath, 'utf8'), settings);
+  const listed = cli(['tools', 'list', '--json'], undefined, env);
+  assert.equal(listed.status, 0, listed.stderr); assert.equal(JSON.parse(listed.stdout)[0].installed.length, 1);
+});
 test('CLI lifecycle: add through stdin, list, use, namespace and no token in output', async () => {
   const added = cli(['add', 'test with spaces', '--server', 'https://example.com', '--token-stdin', '--json'], 'SECRET-STDIN\n');
   assert.equal(added.status, 0, added.stderr); assert.equal(added.stdout.includes('SECRET-STDIN'), false);

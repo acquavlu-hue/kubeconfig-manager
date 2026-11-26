@@ -1,6 +1,6 @@
 # KubeContext
 
-App desktop per macOS, Windows e Linux per gestire i contesti Kubernetes da finestra, barra di sistema e CLI. KubeContext legge e modifica kubeconfig locali. Per operare sui cluster dalla shell servono `kubectl` o gli altri strumenti che usi abitualmente.
+App desktop per macOS, Windows e Linux per gestire i contesti Kubernetes da finestra, barra di sistema e CLI. KubeContext legge e modifica kubeconfig locali e permette di aprire sessioni isolate. kubectl e k9s si scaricano da **Preferenze → Strumenti gestiti** o dalla CLI.
 
 [Release e download](https://github.com/acquavlu-hue/kubeconfig-manager/releases) · [Guida alla pubblicazione](docs/pubblicazione.md) · [Licenza MIT](LICENSE) · [Licenze delle dipendenze](docs/licenze.md)
 
@@ -39,12 +39,18 @@ npm run dist
 - Modifica del namespace e copia del comando CLI.
 - Tema **Sistema**, **Chiaro** o **Scuro** in **Preferenze → Aspetto**. La scelta viene salvata e il valore iniziale segue il sistema.
 - Shell isolata per il contesto scelto, dalla finestra e da `kcm shell`, con prompt dedicato e nessuno switch locale.
+- Terminale integrato con schede indipendenti, ricerca nell’output, temi chiaro/scuro e arresto delle sessioni.
+- k9s in sola lettura per default, con modalità completa selezionabile esplicitamente da UI e CLI.
+- Comandi rapidi di consultazione: risorse, describe, eventi, log (anche continui) e top.
+- Download di kubectl e k9s da fonti ufficiali, verifica SHA-256, versioni multiple e selezione condivisa fra app e CLI.
 - Menu tray con sottomenu per cliente, preferiti in cima, file di provenienza e selezione del contesto.
 - Scorciatoia globale `Cmd/Ctrl+Shift+K` per mostrare l’app; `Cmd/Ctrl+K` nella finestra per cercare. La scorciatoia globale dipende dal sistema operativo e dalla disponibilità della combinazione.
 - Scansione periodica delle cartelle e rilevamento delle modifiche esterne (circa 1,5 secondi per cartelle piccole), anche da `kubectl`.
 - Backup prima di ogni modifica, scrittura atomica e lock condiviso fra app e CLI.
 
 Chiudere la finestra lascia l’app nella tray. Per terminarla scegliere **Esci**. Su Linux la visibilità della tray dipende dal supporto del desktop environment/AppIndicator.
+
+La guida [Terminale, k9s e strumenti gestiti](docs/sessioni.md) descrive installazione, sessioni, comandi e limiti.
 
 ## CLI
 

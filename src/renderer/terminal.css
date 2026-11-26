@@ -1,0 +1,21 @@
+.terminal-dock { --terminal-surface: #f8fbfa; --terminal-ink: #243c35; flex-shrink: 0; height: 370px; border-top: 1px solid var(--border); background: var(--terminal-surface); color: var(--terminal-ink); display: flex; flex-direction: column; }
+.terminal-dock.collapsed { height: 40px; }
+.terminal-tabs { display: flex; min-height: 40px; overflow-x: auto; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.terminal-tab { display: flex; align-items: center; gap: 3px; border-right: 1px solid var(--border); flex-shrink: 0; max-width: 280px; }
+.terminal-tab.active { background: #167d7215; box-shadow: inset 0 2px var(--teal); }
+.terminal-tab > button[role=tab] { font-size: 11px; padding: 12px 8px 12px 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-collapse { margin-left: auto; }
+.terminal-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.terminal-pane[hidden] { display: none; }
+.terminal-session-bar { display: flex; align-items: center; gap: 8px; padding: 5px 12px; font-size: 10px; min-height: 34px; flex-shrink: 0; }
+.terminal-session-bar > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.terminal-mode { margin-left: auto; white-space: nowrap; color: var(--muted); }
+.terminal-search { display: flex; gap: 8px; align-items: center; padding: 0 12px 5px; font-size: 10px; }
+.terminal-search input { background: transparent; color: inherit; border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; width: 220px; }
+.terminal-search button { padding: 4px; }
+.terminal-command { display: block; font-size: 10px; padding: 3px 12px 7px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.terminal-host { flex: 1; min-height: 0; padding: 0 8px 8px 12px; }
+.terminal-host .xterm { height: 100%; }
+.terminal-error { background: #a7412815; color: #a74128; padding: 7px 12px; font-size: 11px; overflow-wrap: anywhere; }
+:root[data-theme=dark] .terminal-dock { --terminal-surface: #101a1d; --terminal-ink: #dbe7e4; }
+:root[data-theme=dark] .terminal-error { color: #efb39c; }

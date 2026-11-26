@@ -2,7 +2,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { DesktopAPI, Reply, ThemePreference } from '../shared/types';
 
-async function request<T>(operation: string, ...args: unknown[]): Promise<Reply<T>> {
+export async function request<T>(operation: string, ...args: unknown[]): Promise<Reply<T>> {
   try {
     if (!isTauri()) throw new Error('Apri l’app desktop con npm run dev.');
     return await invoke('desktop_request', { operation, args });

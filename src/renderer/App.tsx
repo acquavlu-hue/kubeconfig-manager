@@ -1,13 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { version } from '../../package.json';
 import { ArrowDownToLine, ArrowRight, Check, CheckCheck, ChevronRight, CircleDot, Command, Copy, FileCode2, FolderOpen, GitBranch, Hexagon, KeyRound, Layers3, LoaderCircle, LockKeyhole, Palette, Plus, RefreshCw, Search, Server, Settings2, ShieldCheck, Star, Terminal, Upload, X } from 'lucide-react';
 import { FolderHeader, FolderModal } from './Folders';
 import { Modal } from './Modal';
+import { ToolSettings } from './ToolSettings';
+import './operations.css';
+import { SessionLauncher } from './SessionLauncher';
+import type { TerminalTab } from './TerminalDock';
+import type { SessionRequest } from '../shared/operations';
 import { applyTheme, desktop } from './desktop';
 import { shellQuote } from '../shared/shell-quote';
 import type { AddContextInput, WorkspaceContext, ImportResult, Reply, ThemePreference, WorkspaceSnapshot } from '../shared/types';
 
 type Page = 'contexts' | 'favorites' | 'vault' | 'cli' | 'settings';
+const TerminalDock = lazy(() => import('./TerminalDock').then(module => ({ default: module.TerminalDock })));
 async function unwrap<T>(promise: Promise<Reply<T>>): Promise<T> {
   const result = await promise;
   if ('error' in result) throw new Error(result.error);
@@ -25,6 +31,8 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState('');
   const [modal, setModal] = useState<'add' | 'folder' | null>(null);
+  const [launcher, setLauncher] = useState<{ context: WorkspaceContext; kind: SessionRequest['kind'] } | null>(null);
+  const [terminals, setTerminals] = useState<TerminalTab[]>([]);
   const [scope, setScope] = useState('all');
   const [busy, setBusy] = useState(false);
   const [openingShell, setOpeningShell] = useState('');
@@ -43,12 +51,13 @@ export default function App() {
   useEffect(() => desktop.onError(message => notify(message, true)), [notify]);
   useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 6500); return () => clearTimeout(id); }, [toast]);
   useEffect(() => {
-    if (modal) return;
+    if (modal || launcher) return;
     const key = (event: KeyboardEvent) => {
+      if (event.target instanceof HTMLElement && event.target.closest('.terminal-dock')) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setPage('contexts'); setTimeout(() => search.current?.focus(), 0); }
     };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
-  }, [modal]);
+  }, [modal, launcher]);
   const current = state?.contexts.find(context => context.id === state.currentId);
   const contexts = state?.contexts ?? [];
   const scopedFolder = page === 'contexts' ? state?.folders.find(folder => folder.id === scope) : undefined;
@@ -87,7 +96,7 @@ export default function App() {
   const terminalCommand = platformShell() === 'powershell' ? 'kcm env --shell powershell | Invoke-Expression' : 'eval "$(kcm env)"';
 
   return <div className="app-shell">
-    <aside className="sidebar" inert={modal !== null}>
+    <aside className="sidebar" inert={modal !== null || launcher !== null}>
       <div className="window-space" />
       <div className="brand"><Logo /><div>KubeContext<span>YOUR CLUSTER COMPANION</span></div></div>
       <div className="workspace"><span className="workspace-avatar">L</span><div>Workspace locale<small>Configurazione personale</small></div><ChevronRight size={14} /></div>
@@ -108,7 +117,7 @@ export default function App() {
       </div>
     </aside>
 
-    <main className="main" inert={modal !== null}>
+    <main className="main" inert={modal !== null || launcher !== null}>
       <header className="topbar"><span>Workspace locale</span><ChevronRight size={13} /><strong>{{ contexts: 'Contesti', favorites: 'Preferiti', vault: 'Vault', cli: 'Accesso da CLI', settings: 'Preferenze' }[page]}</strong><div className="topbar-end"><span className="local-pill"><span className="status-dot" />LOCALE</span><span className="avatar">K</span></div></header>
       <div className="page-content">
         {loadError && <div className="error-banner" role="alert"><div><strong>Impossibile leggere il kubeconfig</strong><span>{loadError}</span></div><button className="button secondary" onClick={chooseConfig}>Scegli file</button><button className="icon-button" aria-label="Riprova" onClick={reload}><RefreshCw size={16} /></button></div>}
@@ -136,7 +145,7 @@ export default function App() {
               </div>)}</div>}
               <div className="list-footer"><span>{filtered.length} {filtered.length === 1 ? 'contesto' : 'contesti'}{query ? ` su ${contexts.length}` : ''}</span><span>Doppio clic per attivare<ArrowRight size={12} /></span></div>
             </section>
-            <aside className="detail-panel">{detail ? <ContextDetail key={detail.id + detail.namespace} context={detail} active={detail.id === state?.currentId} busy={busy} openingShell={openingShell !== ''} onShell={() => openShell(detail.id)} onCopyShell={() => copy(contextCommand(detail, 'shell'))} onSwitch={() => switchTo(detail.id)} onNamespace={async namespace => { try { setState(await unwrap(desktop.setNamespace(detail.id, namespace))); notify('Namespace aggiornato.'); } catch (error) { notify(errorText(error), true); } }} onCopy={() => copy(contextCommand(detail))} /> : <div className="detail-placeholder"><CircleDot size={24} /><h3>Ogni dettaglio al suo posto</h3><p>Seleziona un contesto per vedere cluster, endpoint e namespace.</p></div>}</aside>
+            <aside className="detail-panel">{detail ? <ContextDetail key={detail.id + detail.namespace} context={detail} onLaunch={kind => setLauncher({ context: detail, kind })} active={detail.id === state?.currentId} busy={busy} openingShell={openingShell !== ''} onShell={() => openShell(detail.id)} onCopyShell={() => copy(contextCommand(detail, 'shell'))} onSwitch={() => switchTo(detail.id)} onNamespace={async namespace => { try { setState(await unwrap(desktop.setNamespace(detail.id, namespace))); notify('Namespace aggiornato.'); } catch (error) { notify(errorText(error), true); } }} onCopy={() => copy(contextCommand(detail))} /> : <div className="detail-placeholder"><CircleDot size={24} /><h3>Ogni dettaglio al suo posto</h3><p>Seleziona un contesto per vedere cluster, endpoint e namespace.</p></div>}</aside>
           </div>
           <div className="file-footer"><FileCode2 size={14} /><span>KUBECONFIG</span><button title={state?.activePath} onClick={() => setPage('settings')}>{state ? shortPath(state.activePath) : 'In attesa di configurazione'}</button><span className="footer-spacer" /><span className="status-dot" />{state?.exists ? 'File locale' : 'Creato al primo import'}</div>
         </>}
@@ -155,10 +164,16 @@ export default function App() {
           ['Abilita il completamento zsh', 'source <(kcm completion zsh)', 'Disponibile anche per bash e fish.'],
         ].map(([title, command, hint]) => <div className="command-item" key={title}><div><h3>{title}</h3><p>{hint}</p></div><div className="code-line"><span>$</span><code>{command}</code><button className="icon-button" aria-label={`Copia ${title}`} onClick={() => copy(command)}><Copy size={15} /></button></div></div>)}</section></>}
 
-        {page === 'settings' && <><PageHeading eyebrow="IL TUO WORKSPACE" title="Tutto sotto controllo." description="Il file standard e le cartelle clienti restano separati." /><AppearanceSettings notify={notify} /><section className="settings-card"><div className="section-heading"><FileCode2 size={21} /><div><h3>Kubeconfig standard</h3><p>L’app modifica questo file. Anche kubectl lo userà se punta allo stesso percorso.</p></div></div><code className="path-display">{state?.path || 'Nessun file selezionato'}</code><div className="button-row"><button className="button secondary" onClick={chooseConfig}><FolderOpen size={16} />Scegli un altro file</button><button className="button quiet" onClick={async () => { try { await unwrap(desktop.revealConfig()); } catch (error) { notify(errorText(error), true); } }}>Mostra nella cartella<ArrowRight size={15} /></button></div><div className="settings-note">Il file scelto qui o con <code>kcm path</code> è condiviso tra app e CLI. <code>--kubeconfig</code> (CLI) e <code>KCM_KUBECONFIG</code> hanno precedenza. Prima di fissare un file Standard, KubeContext usa il singolo file indicato in <code>KUBECONFIG</code> o il percorso predefinito <code>~/.kube/config</code>.</div></section><section className="settings-card backup-card"><ShieldCheck size={23} /><div><h3>Un backup prima di ogni modifica</h3><p>I backup vengono salvati accanto al kubeconfig con suffisso <code>.backup-…</code>. Kubeconfig e backup sono scritti con permessi privati sui sistemi POSIX. I backup possono contenere credenziali: gestiscili come il file originale.</p></div></section><section className="settings-card backup-card"><Command size={23} /><div><h3>Sempre a portata di mano</h3><p>Chiudendo la finestra, KubeContext resta nella barra di sistema. Usa <kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} ⇧ K</kbd> per riaprirlo, oppure il menu tray per cambiare contesto. Per terminare l’app usa “Esci”.</p></div></section></>}
+        {page === 'settings' && <><PageHeading eyebrow="IL TUO WORKSPACE" title="Tutto sotto controllo." description="Il file standard e le cartelle clienti restano separati." /><AppearanceSettings notify={notify} /><ToolSettings notify={notify} /><section className="settings-card"><div className="section-heading"><FileCode2 size={21} /><div><h3>Kubeconfig standard</h3><p>L’app modifica questo file. Anche kubectl lo userà se punta allo stesso percorso.</p></div></div><code className="path-display">{state?.path || 'Nessun file selezionato'}</code><div className="button-row"><button className="button secondary" onClick={chooseConfig}><FolderOpen size={16} />Scegli un altro file</button><button className="button quiet" onClick={async () => { try { await unwrap(desktop.revealConfig()); } catch (error) { notify(errorText(error), true); } }}>Mostra nella cartella<ArrowRight size={15} /></button></div><div className="settings-note">Il file scelto qui o con <code>kcm path</code> è condiviso tra app e CLI. <code>--kubeconfig</code> (CLI) e <code>KCM_KUBECONFIG</code> hanno precedenza. Prima di fissare un file Standard, KubeContext usa il singolo file indicato in <code>KUBECONFIG</code> o il percorso predefinito <code>~/.kube/config</code>.</div></section><section className="settings-card backup-card"><ShieldCheck size={23} /><div><h3>Un backup prima di ogni modifica</h3><p>I backup vengono salvati accanto al kubeconfig con suffisso <code>.backup-…</code>. Kubeconfig e backup sono scritti con permessi privati sui sistemi POSIX. I backup possono contenere credenziali: gestiscili come il file originale.</p></div></section><section className="settings-card backup-card"><Command size={23} /><div><h3>Sempre a portata di mano</h3><p>Chiudendo la finestra, KubeContext resta nella barra di sistema. Usa <kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} ⇧ K</kbd> per riaprirlo, oppure il menu tray per cambiare contesto. Per terminare l’app usa “Esci”.</p></div></section></>}
       </div>
+      {terminals.length > 0 && <Suspense fallback={<div role="status">Caricamento terminale…</div>}><TerminalDock tabs={terminals} onClose={key => setTerminals(current => current.filter(tab => tab.key !== key))} /></Suspense>}
     </main>
-    {toast && <div inert={modal !== null} className={`toast ${toast.error ? 'error' : ''}`} role={toast.error ? 'alert' : 'status'}>{toast.error ? <CircleDot size={18} /> : <Check size={18} />}<span>{toast.message}</span><button className="icon-button" aria-label="Chiudi messaggio" onClick={() => setToast(null)}><X size={15} /></button></div>}
+    {toast && <div inert={modal !== null || launcher !== null} className={`toast ${toast.error ? 'error' : ''}`} role={toast.error ? 'alert' : 'status'}>{toast.error ? <CircleDot size={18} /> : <Check size={18} />}<span>{toast.message}</span><button className="icon-button" aria-label="Chiudi messaggio" onClick={() => setToast(null)}><X size={15} /></button></div>}
+    {launcher && <SessionLauncher context={launcher.context} kind={launcher.kind} onClose={() => setLauncher(null)} onLaunch={request => {
+      if (terminals.length >= 12) { notify('Massimo 12 schede. Chiudi una scheda e riprova.', true); return; }
+      setTerminals(current => [...current, { key: crypto.randomUUID(), label: `${launcher.context.folderName} / ${launcher.context.name}`, request }]);
+      setLauncher(null);
+    }} />}
     {modal === 'add' && <AddModal onClose={() => setModal(null)} onDone={async result => { const updated = await unwrap(desktop.snapshot()); setState(updated); setModal(null); setPage('contexts'); setScope('standard'); if (result.added[0]) setSelected(updated.contexts.find(context => context.folderId === 'standard' && context.name === result.added[0])?.id ?? ''); notify(result.added.length ? `${result.added.length} ${result.added.length === 1 ? 'contesto aggiunto' : 'contesti aggiunti'}. Scegli quale attivare.` : 'I contesti importati sono già presenti.'); }} />}
     {modal === 'folder' && <FolderModal onClose={() => setModal(null)} onPick={() => unwrap(desktop.pickFolder())} onAdd={async (name, path, recursive) => { const updated = await unwrap(desktop.addFolder(name, path, recursive)); setState(updated); setModal(null); const folder = updated.folders.find(item => item.name === name.trim()); if (folder) selectFolder(folder.id); notify('Cartella collegata. I kubeconfig restano separati.'); }} />}
   </div>;
@@ -212,10 +227,10 @@ function contextCommand(context: WorkspaceContext, command: 'use' | 'shell' = 'u
 function PageHeading({ eyebrow, title, description }: { eyebrow: string; title: string; description: string }) {
   return <div className="page-heading standalone"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div></div>;
 }
-function ContextDetail({ context, active, busy, openingShell, onShell, onCopyShell, onSwitch, onNamespace, onCopy }: { context: WorkspaceContext; active: boolean; busy: boolean; openingShell: boolean; onShell(): void; onCopyShell(): void; onSwitch(): void; onNamespace(value: string): Promise<void>; onCopy(): void }) {
+function ContextDetail({ context, onLaunch, active, busy, openingShell, onShell, onCopyShell, onSwitch, onNamespace, onCopy }: { context: WorkspaceContext; onLaunch(kind: SessionRequest['kind']): void; active: boolean; busy: boolean; openingShell: boolean; onShell(): void; onCopyShell(): void; onSwitch(): void; onNamespace(value: string): Promise<void>; onCopy(): void }) {
   const [namespace, setNamespace] = useState(context.namespace);
   const [saving, setSaving] = useState(false);
-  return <><div className="detail-heading"><span>DETTAGLI CONTESTO</span><CircleDot size={14} /></div><div className="detail-symbol"><Hexagon size={30} strokeWidth={1.5} /></div><h3 className="detail-name">{context.name}</h3><span className={`detail-status ${active ? 'active' : ''}`}><span className="status-dot" />{active ? 'Contesto attivo' : 'Disponibile'}</span><div className="isolated-actions"><button className="button primary" disabled={openingShell} onClick={onShell}>{openingShell ? <LoaderCircle className="spin" size={16} /> : <Terminal size={16} />}{openingShell ? 'Apertura…' : 'Apri shell isolata'}</button><span className="isolated-shell-note">Non cambia il contesto locale</span><button className="button quiet" onClick={onCopyShell}><Copy size={14} />Copia comando shell</button></div><dl className="detail-fields"><div><dt><FolderOpen size={13} />Cliente / file</dt><dd title={context.filePath}>{context.folderName}<br /><code>{context.relativePath}</code></dd></div><div><dt><Server size={13} />Cluster</dt><dd>{context.cluster}</dd></div><div><dt><KeyRound size={13} />Utente</dt><dd>{context.user || 'Non specificato'}</dd></div><div><dt><GitBranch size={13} />API server</dt><dd className="endpoint">{context.server || 'Non specificato'}</dd></div></dl><form className="namespace-form" onSubmit={async event => { event.preventDefault(); setSaving(true); try { await onNamespace(namespace); } finally { setSaving(false); } }}><label htmlFor="detail-namespace">Namespace</label><div><input id="detail-namespace" aria-label="Namespace del contesto" required maxLength={63} value={namespace} onChange={event => setNamespace(event.target.value)} /><button className="icon-button" type="submit" aria-label="Salva namespace" disabled={saving || namespace === context.namespace}>{saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}</button></div></form><div className="detail-actions"><button className={`button ${active ? 'already-active' : 'secondary'}`} disabled={active || busy} onClick={onSwitch}>{busy ? <LoaderCircle className="spin" size={16} /> : active ? <CheckCheck size={16} /> : <ArrowRight size={16} />}{active ? 'Già attivo' : 'Attiva contesto'}</button><button className="button quiet" onClick={onCopy}><Copy size={14} />Copia comando CLI</button></div></>;
+  return <><div className="detail-heading"><span>DETTAGLI CONTESTO</span><CircleDot size={14} /></div><div className="detail-symbol"><Hexagon size={30} strokeWidth={1.5} /></div><h3 className="detail-name">{context.name}</h3><span className={`detail-status ${active ? 'active' : ''}`}><span className="status-dot" />{active ? 'Contesto attivo' : 'Disponibile'}</span><div className="isolated-actions"><button className="button primary" onClick={() => onLaunch('shell')}><Terminal size={16} />Terminale integrato</button><button className="button secondary" onClick={() => onLaunch('k9s')}>Apri k9s</button><button className="button secondary" onClick={() => onLaunch('command')}>Comandi rapidi</button><button className="button secondary" disabled={openingShell} onClick={onShell}>{openingShell ? <LoaderCircle className="spin" size={16} /> : <Terminal size={16} />}{openingShell ? 'Apertura…' : 'Shell nel terminale esterno'}</button><span className="isolated-shell-note">Non cambia il contesto locale</span><button className="button quiet" onClick={onCopyShell}><Copy size={14} />Copia comando shell</button></div><dl className="detail-fields"><div><dt><FolderOpen size={13} />Cliente / file</dt><dd title={context.filePath}>{context.folderName}<br /><code>{context.relativePath}</code></dd></div><div><dt><Server size={13} />Cluster</dt><dd>{context.cluster}</dd></div><div><dt><KeyRound size={13} />Utente</dt><dd>{context.user || 'Non specificato'}</dd></div><div><dt><GitBranch size={13} />API server</dt><dd className="endpoint">{context.server || 'Non specificato'}</dd></div></dl><form className="namespace-form" onSubmit={async event => { event.preventDefault(); setSaving(true); try { await onNamespace(namespace); } finally { setSaving(false); } }}><label htmlFor="detail-namespace">Namespace</label><div><input id="detail-namespace" aria-label="Namespace del contesto" required maxLength={63} value={namespace} onChange={event => setNamespace(event.target.value)} /><button className="icon-button" type="submit" aria-label="Salva namespace" disabled={saving || namespace === context.namespace}>{saving ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}</button></div></form><div className="detail-actions"><button className={`button ${active ? 'already-active' : 'secondary'}`} disabled={active || busy} onClick={onSwitch}>{busy ? <LoaderCircle className="spin" size={16} /> : active ? <CheckCheck size={16} /> : <ArrowRight size={16} />}{active ? 'Già attivo' : 'Attiva contesto'}</button><button className="button quiet" onClick={onCopy}><Copy size={14} />Copia comando CLI</button></div></>;
 }
 
 function AddModal({ onClose, onDone }: { onClose(): void; onDone(result: ImportResult): Promise<void> }) {

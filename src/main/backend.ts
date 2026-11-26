@@ -3,6 +3,9 @@ import { configPath, expandPath, readSettings, saveConfigPath, updateSettings } 
 import { ContextWorkspace } from '../core/workspace';
 import { openIsolatedTerminal, prepareDesktopSession } from '../core/isolated-shell';
 import { MAX_FILE_BYTES } from '../core/files';
+import { prepareOperation } from '../core/operations';
+import { installTool, listTools, latestToolVersion, selectTool, toolName } from '../core/tools';
+import type { SessionRequest } from '../shared/operations';
 import type { AddContextInput, ThemePreference } from '../shared/types';
 
 const manager = async () => new KubeconfigManager(await configPath());
@@ -20,6 +23,17 @@ function handle(operation: string, handler: Handler) {
   handlers.set(operation, handler);
 }
 function registerHandlers() {
+  handle('tools-list', listTools);
+  handle('tools-latest', async name => latestToolVersion(toolName(name)));
+  handle('tools-install', async (name, version) => installTool(toolName(name), string(version, 40)));
+  handle('tools-select', async (name, version) => selectTool(toolName(name), string(version, 40)));
+  handle('prepare-session', async input => {
+    if (!input || typeof input !== 'object') throw new Error('Sessione non valida.');
+    const request = input as SessionRequest;
+    const context = await workspace.find({ id: string(request.contextId, 10000) });
+    const { cleanup: _cleanup, ...session } = await prepareOperation(context, request);
+    return session;
+  });
   handle('get-theme', async () => {
     const { theme } = await readSettings();
     return isThemePreference(theme) ? theme : 'system';

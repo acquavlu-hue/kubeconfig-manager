@@ -12,3 +12,9 @@ Tauri usa WKWebView su macOS, WebView2 su Windows e WebKitGTK su Linux. Il pacch
 L’eseguibile Windows collega il loader nativo di Microsoft WebView2. Per la distribuzione del loader si applicano i termini del relativo SDK Microsoft. [Distribuzione di WebView2](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)
 
 Per rigenerare gli avvisi, esegui `npm ci` e `npm run build:desktop` sulla piattaforma da distribuire. Verifica gli inventari quando cambi i lockfile.
+
+## Terminale e strumenti scaricabili
+
+Il terminale aggiunge xterm.js e gli addon Fit/Search (MIT), e portable-pty (MIT) con le dipendenze Rust registrate nel lockfile. Gli script di inventario devono continuare a verificare anche le dipendenze transitive e includere i relativi testi nelle distribuzioni.
+
+I binari kubectl e k9s non vengono incorporati nei pacchetti desktop: il gestore li scarica su richiesta dalle distribuzioni ufficiali e conserva il testo LICENSE della versione scelta accanto al binario. Fonte, versione e checksum sono registrati in installation.json. Un eventuale futuro mirror o incorporamento dei binari richiederà una verifica specifica degli avvisi e degli obblighi di distribuzione, incluse le loro dipendenze.

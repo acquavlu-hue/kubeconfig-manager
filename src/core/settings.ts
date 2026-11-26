@@ -2,8 +2,10 @@ import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { atomicWrite, optionalRead, withFileLock } from './files';
 import type { ContextFolder, ThemePreference } from '../shared/types';
+import type { ToolName } from '../shared/operations';
 
 export interface Settings {
+  tools?: Partial<Record<ToolName, string>>;
   theme?: ThemePreference;
   kubeconfig?: string;
   standardPinned?: true;

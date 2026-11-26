@@ -8,7 +8,7 @@ import { platform, target } from './desktop-target.mjs';
 const built = resolve('src-tauri', process.env.CARGO_TARGET_DIR || 'target', target, 'release');
 const bin = process.env.KCM_PACKAGE_ROOT ?? (platform === 'mac' ? join(built, 'bundle/macos/KubeContext.app/Contents/MacOS') : built);
 const runtime = join(bin, platform === 'win' ? 'kcm-node.exe' : 'kcm-node');
-const backend = platform === 'mac' && !process.env.KCM_PACKAGE_ROOT ? join(bin, '../Resources/backend.cjs') : join(bin, 'backend.cjs');
+const backend = process.env.KCM_PACKAGE_BACKEND ?? (platform === 'mac' && !process.env.KCM_PACKAGE_ROOT ? join(bin, '../Resources/backend.cjs') : join(bin, 'backend.cjs'));
 const root = await realpath(await mkdtemp(join(tmpdir(), 'kcm-tauri-')));
 const standard = join(root, 'config');
 const env = { ...process.env, KCM_SETTINGS: join(root, 'settings.json'), KUBECONFIG: standard };
@@ -45,6 +45,15 @@ try {
   assert.equal(await readFile(standard, 'utf8'), before);
   const current = execFileSync(runtime, ['dist/cli.mjs', 'current'], { encoding: 'utf8', env }).trim();
   assert.equal(current, 'standard-dev');
+  const session = run('prepare-session', { contextId: context.id, kind: 'shell', namespace: 'smoke-session' });
+  try {
+    assert.equal(session.kind, 'shell');
+    assert.equal(session.namespace, 'smoke-session');
+    assert.equal(session.env.KUBECONFIG, session.configPath);
+    assert.notEqual(session.configPath, path);
+    assert.match(await readFile(session.configPath, 'utf8'), /smoke-session/);
+    assert.equal(await readFile(standard, 'utf8'), before);
+  } finally { await rm(session.directory, { recursive: true, force: true }); }
   assert.match(request('unknown').error, /Operazione sconosciuta/);
   console.log('Smoke desktop superato con il runtime incluso e la CLI condivisa.');
 } finally {

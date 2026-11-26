@@ -1,0 +1,13 @@
+.managed-tool { border-top: 1px solid var(--border); padding: 18px 0; }
+.tool-summary { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
+.tool-summary strong { font-size: 15px; }
+.tool-summary span { color: var(--muted); font-size: 11px; }
+.tool-download { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.tool-download .field-label { margin: 0; flex: 1; min-width: 130px; }
+.tool-path { display: block; margin-top: 14px; overflow-wrap: anywhere; font-size: 10px; color: var(--muted); }
+.field-label select { display: block; margin-top: 8px; border: 1px solid var(--border); border-radius: 5px; width: 100%; padding: 10px; background: #fff; color: inherit; font: inherit; }
+.session-target { line-height: 1.8; overflow-wrap: anywhere; }
+.session-checkbox { display: flex; align-items: start; gap: 8px; margin: 12px 0 18px; font-size: 11px; line-height: 1.6; }
+.session-checkbox input { accent-color: var(--teal); }
+.session-preview { display: block; padding: 12px; border: 1px solid var(--border); border-radius: 6px; overflow-wrap: anywhere; font-size: 11px; }
+:root[data-theme=dark] .field-label select { background: #152125; color: #c4d6d0; }

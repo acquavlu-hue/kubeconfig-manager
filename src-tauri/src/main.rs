@@ -2,6 +2,7 @@
 
 mod backend;
 mod tray;
+mod terminal;
 
 use backend::Backend;
 use serde_json::{json, Value};
@@ -10,6 +11,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
+use terminal::Sessions;
 
 fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -78,6 +80,7 @@ async fn desktop_request(window: WebviewWindow, backend: State<'_, Backend>, ope
     if window.label() != "main" {
         return Err("Richiesta non autorizzata.".into());
     }
+    if operation == "prepare-session" { return Err("Usa il gestore di sessioni native.".into()); }
     let backend = backend.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         request(&window, &backend, &operation, args).map(|data| json!({"data": data}))
@@ -91,7 +94,9 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![desktop_request])
+        .manage(Sessions::default())
+        .invoke_handler(tauri::generate_handler![desktop_request, terminal::terminal_start, terminal::terminal_write,
+            terminal::terminal_resize, terminal::terminal_ack, terminal::terminal_stop])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.app_handle().tray_by_id("kcm").is_some() {
@@ -114,6 +119,24 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("Impossibile avviare KubeContext")
         .run(|_app, _event| {
+            if let tauri::RunEvent::ExitRequested { ref api, .. } = _event {
+                let sessions = _app.state::<Sessions>();
+                if sessions.count() > 0 && !sessions.shutting_down() {
+                    use tauri_plugin_dialog::{MessageDialogButtons, MessageDialogKind};
+                    api.prevent_exit();
+                    show_window(_app);
+                    let app = _app.clone();
+                    _app.dialog().message("Terminare le sessioni attive e uscire da KubeContext?")
+                        .title("Sessioni aperte").kind(MessageDialogKind::Warning)
+                        .buttons(MessageDialogButtons::OkCancelCustom("Termina ed esci".into(), "Annulla".into()))
+                        .show(move |confirmed| {
+                            if confirmed {
+                                std::thread::spawn(move || { app.state::<Sessions>().stop_all(); app.exit(0); });
+                            }
+                        });
+                }
+            }
+            if matches!(_event, tauri::RunEvent::Exit) { _app.state::<Sessions>().stop_all(); }
             #[cfg(target_os = "macos")]
             if matches!(_event, tauri::RunEvent::Reopen { .. }) {
                 show_window(_app);

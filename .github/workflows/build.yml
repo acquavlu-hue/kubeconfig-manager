@@ -1,7 +1,7 @@
 name: Build desktop
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/**']
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -40,9 +40,34 @@ jobs:
           if (lock.packages[''].license !== manifest.license) throw new Error('Aggiorna la licenza nel lockfile.');
           NODE
 
+  native:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel, windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux WebView dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev libssl-dev
+      - run: npm ci
+      - run: npm run build:desktop
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+
   package:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    needs: check
+    needs: [check, native]
     strategy:
       fail-fast: false
       matrix:
