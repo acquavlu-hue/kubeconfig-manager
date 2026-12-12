@@ -239,8 +239,10 @@ impl Sessions {
                 while !flow.closed && flow.sent - flow.acknowledged >= WINDOW_CHUNKS {
                     flow = output_session.flow.1.wait(flow).unwrap();
                 }
+                // macOS may wait for queued output when the child closes the slave PTY.
+                // Keep draining during a stop and cancel polling once cleanup is complete.
                 #[cfg(unix)]
-                if flow.closed { break; }
+                if flow.exit_code.is_some() { break; }
                 drop(flow);
                 #[cfg(unix)]
                 {
@@ -256,7 +258,6 @@ impl Sessions {
                     Ok(0) | Err(_) => break,
                     Ok(count) => {
                         let mut flow = output_session.flow.0.lock().unwrap();
-                        // ConPTY needs the pipe drained even during shutdown.
                         if !flow.closed {
                             flow.push(bytes[..count].to_vec());
                             output_session.flow.1.notify_all();
@@ -472,11 +473,17 @@ mod tests {
             else { "while :; do printf '%04096d\\n' 1; done" });
         let directory = prepared.directory.clone();
         let info = registry.start(|| Ok(prepared), 80, 24).unwrap();
-        thread::sleep(Duration::from_millis(200));
         let session = registry.get(&info.id).unwrap();
-        assert!(session.flow.0.lock().unwrap().sent <= WINDOW_CHUNKS);
+        {
+            let flow = session.flow.0.lock().unwrap();
+            let (flow, _) = session.flow.1.wait_timeout_while(flow, Duration::from_secs(10), |flow|
+                flow.sent < WINDOW_CHUNKS && flow.exit_code.is_none()
+            ).unwrap();
+            assert_eq!(flow.sent, WINDOW_CHUNKS, "the reader must reach the backpressure limit");
+        }
         registry.stop_all();
-        assert_eq!(registry.count(), 0); assert!(!directory.exists());
+        assert_eq!(registry.count(), 0, "the stopped process must release its session");
+        assert!(!directory.exists(), "the stopped session must remove its credentials");
         assert!(registry.shutting_down());
     }
     #[test]
