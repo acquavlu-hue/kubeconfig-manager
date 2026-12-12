@@ -2,7 +2,7 @@ import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promi
 import { basename, join } from 'node:path';
 
 const { packages } = JSON.parse(await readFile('package-lock.json', 'utf8'));
-const reviewedBundled = new Set(['MIT', 'ISC']);
+const reviewedBundled = new Set(['MIT', 'ISC', 'Apache-2.0 OR MIT']);
 // Build tools can contribute helpers to the bundles even though npm marks them dev-only.
 const helpers = new Set(['node_modules/esbuild', 'node_modules/vite', 'node_modules/rolldown']);
 const inventory = Object.entries(packages).filter(([path]) => path).map(([path, entry]) => {
@@ -10,19 +10,16 @@ const inventory = Object.entries(packages).filter(([path]) => path).map(([path, 
     throw new Error(`Licenza da verificare nel lockfile: ${path}`);
   }
   const name = entry.name ?? path.split('node_modules/').at(-1);
-  const shipped = !entry.dev || helpers.has(path) || path === 'node_modules/electron';
+  const shipped = !entry.dev || helpers.has(path);
   if (shipped && !reviewedBundled.has(entry.license)) throw new Error(`Licenza da rivedere per ${name}: ${entry.license}`);
   return { path, name, version: entry.version, license: entry.license, scope: shipped ? 'distribution' : 'build' };
 });
 
-const electron = packages['node_modules/electron'].version;
 const output = 'dist/licenses';
+await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 const notices = ['KubeContext — Third-party notices',
-  'See DEPENDENCIES.json for the npm lockfile inventory.',
-  'Electron embeds Chromium and Node.js, including FFmpeg (see LICENSES.chromium.html).',
-  `Electron source tree and build configuration: https://github.com/electron/electron/tree/v${electron}`,
-  'Corresponding source information and distribution notes: https://github.com/acquavlu-hue/kubeconfig-manager/blob/main/docs/licenze.md'];
+  'See DEPENDENCIES.json for the npm lockfile inventory. Desktop packages also include the Node.js runtime and Rust notices.'];
 
 for (const entry of inventory.filter(item => item.scope === 'distribution')) {
   const manifest = JSON.parse(await readFile(join(entry.path, 'package.json'), 'utf8'));
@@ -37,18 +34,7 @@ for (const entry of inventory.filter(item => item.scope === 'distribution')) {
   for (const file of files) notices.push(`--- ${basename(file)} ---\n${(await readFile(file, 'utf8')).trimEnd()}`);
 }
 
-const runtime = 'node_modules/electron/dist';
-if ((await readFile(join(runtime, 'version'), 'utf8')).trim() !== electron) {
-  throw new Error(`Runtime Electron diverso dal lockfile (${electron}).`);
-}
-await copyFile(join(runtime, 'LICENSE'), join(output, 'LICENSE.electron.txt'));
-await copyFile(join(runtime, 'LICENSES.chromium.html'), join(output, 'LICENSES.chromium.html'));
-const projectLicense = join(output, 'LICENSE.KubeContext.txt');
-try { await copyFile('LICENSE', projectLicense); }
-catch (error) {
-  if (error.code !== 'ENOENT') throw error;
-  await rm(projectLicense, { force: true });
-}
+await copyFile('LICENSE', join(output, 'LICENSE.KubeContext.txt'));
 await writeFile(join(output, 'THIRD-PARTY-NOTICES.txt'), `${notices.join('\n\n')}\n`);
 await writeFile(join(output, 'DEPENDENCIES.json'), `${JSON.stringify(inventory, null, 2)}\n`);
-console.log(`Licenze npm: ${inventory.length} voci, ${inventory.filter(item => item.scope === 'distribution').length} avvisi di distribuzione. Electron ${electron}.`);
+console.log(`Licenze npm: ${inventory.length} voci, ${inventory.filter(item => item.scope === 'distribution').length} avvisi di distribuzione.`);

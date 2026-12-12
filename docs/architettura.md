@@ -1,6 +1,6 @@
 # Architettura di KubeContext
 
-KubeContext ha due punti di ingresso. Electron gestisce finestra, tray e dialoghi nativi. `kcm` gestisce argomenti, output ed exit code. Entrambi usano lo stesso core TypeScript.
+KubeContext ha due punti di ingresso. Tauri gestisce finestra, tray e dialoghi nativi nella WebView di sistema. `kcm` gestisce argomenti, output ed exit code. Entrambi usano lo stesso core TypeScript.
 
 | Percorso | Responsabilità |
 | --- | --- |
@@ -9,8 +9,9 @@ KubeContext ha due punti di ingresso. Electron gestisce finestra, tray e dialogh
 | `src/core/settings.ts` | Percorso Standard, tema, raccolte, file attivo e preferiti. |
 | `src/core/files.ts` | Lettura con limite di dimensione, lock per percorso canonico e scrittura atomica. |
 | `src/core/isolated-shell.ts` | Preparazione della sessione temporanea, scelta del terminale e pulizia. |
-| `src/main/` | Processo Electron e preload. Il main convalida mittente e argomenti IPC. |
-| `src/renderer/` | Interfaccia React, dialoghi e stili. Il renderer accede al core tramite `window.kcm`. |
+| `src-tauri/` | Host Rust con finestra, tray, dialoghi, appunti e comandi IPC. |
+| `src/main/backend.ts` | Ponte tra Tauri e core TypeScript. Riceve una richiesta JSON su stdin e risponde su stdout. |
+| `src/renderer/` | Interfaccia React, dialoghi e stili. Il renderer usa `desktop.ts` per le richieste IPC e `operations-api.ts` per le sessioni native. |
 | `src/shared/` | Tipi del bridge e quoting condiviso fra renderer, CLI e shell. |
 | `src/cli.ts` | Comando `kcm`, con modalità workspace e modalità a file esplicito. |
 
@@ -31,6 +32,14 @@ Ogni snapshot legge una volta le preferenze e le riusa per percorso Standard, ra
 ## Verifica locale
 
 1. Esegui `npm test` per verificare il core e la CLI con file temporanei.
-2. Esegui `npm run build` per controllare TypeScript e produrre `dist/`. `scripts/build.mjs` compila main, preload e CLI con esbuild. Vite compila il renderer.
-3. Esegui `npm run test:e2e` in una sessione desktop per lo smoke test di Electron. Per verificare un pacchetto, imposta `KCM_EXECUTABLE` al percorso dell’eseguibile KubeContext.
+2. Esegui `npm run build` per controllare TypeScript e produrre `dist/`. `scripts/build.mjs` compila backend e CLI con esbuild. Vite compila il renderer.
+3. Esegui `npm run dist` e poi `npm run test:e2e` per verificare il backend con il Node.js incluso. Apri anche l’app e prova finestra, tray e dialoghi nativi.
 4. Esegui `npm run package` per una cartella app o `npm run dist` per i pacchetti del sistema corrente. I workflow GitHub sono descritti nella [guida alla pubblicazione](pubblicazione.md).
+
+## Sessioni operative
+
+`src/core/tools.ts` gestisce versioni, download ufficiali verificati e selezione condivisa degli strumenti. `src/shared/action-arguments.ts` valida il catalogo di consultazione. `src/core/operations.ts` risolve gli eseguibili, prepara il kubeconfig temporaneo e definisce argv/ambiente senza modificare il workspace. I dettagli di preparazione restano nel backend e nell’host Rust; il renderer riceve soltanto ID e metadati della sessione.
+
+`src-tauri/src/terminal.rs` mantiene i PTY tramite portable-pty. Il renderer legge blocchi di byte dal proprio cursore dopo aver ottenuto l’ID della sessione. La lettura successiva conferma i blocchi elaborati e il PTY sospende la lettura dopo 32 blocchi in attesa. Il buffer recente è limitato a 128 blocchi di massimo 8 KiB per sessione e consente a una finestra appena staccata di ricostruire l’output. La finestra che controlla il PTY invia input e dimensioni. Il gestore nativo limita ogni finestra staccata alla propria sessione. Alla chiusura, il gestore termina il processo principale e rimuove i file della sessione dopo un’attesa limitata per l’output. Su Unix segnala anche il gruppo in primo piano e quello del processo principale.
+
+`SessionLauncher.tsx`, `TerminalDock.tsx` e `ToolSettings.tsx` separano launcher, terminale e installazioni dalla pagina dei contesti. Le schede rimangono montate quando si cambia selezione o pagina. I limiti e il comportamento utente sono descritti in [Sessioni](sessioni.md).

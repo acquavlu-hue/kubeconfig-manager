@@ -18,6 +18,7 @@ export interface IsolatedSession {
   executable: string;
   args: string[];
   env: NodeJS.ProcessEnv;
+  cwd?: string;
   cleanup(): Promise<void>;
 }
 
@@ -51,11 +52,12 @@ async function resolveShell(requested?: string): Promise<{ kind: IsolatedShellKi
 }
 
 /** Creates only private temporary files. Never calls use(), or saves workspace preferences. */
-export async function prepareIsolatedSession(context: WorkspaceContext, requestedShell?: string, cwd = process.cwd()): Promise<IsolatedSession> {
+export async function prepareIsolatedSession(context: WorkspaceContext, requestedShell?: string, cwd = process.cwd(),
+  agent?: { config: string }): Promise<IsolatedSession> {
   const temporaryRoot = tmpdir();
   if (temporaryRoot.includes(delimiter)) throw new Error('La directory temporanea contiene il separatore di KUBECONFIG. Scegli una directory temporanea diversa.');
   const { kind, executable } = await resolveShell(requestedShell);
-  const config = await new KubeconfigManager(context.filePath).isolatedConfig(context.name);
+  const config = agent?.config ?? await new KubeconfigManager(context.filePath).isolatedConfig(context.name);
   const directory = await mkdtemp(join(temporaryRoot, 'kcm-shell-'));
   const cleanup = () => rm(directory, { recursive: true, force: true });
   try {
@@ -71,7 +73,13 @@ export async function prepareIsolatedSession(context: WorkspaceContext, requeste
     const privateWrite = (name: string, content: string, mode = 0o600) => writeFile(join(directory, name), content, { mode, flag: 'wx' });
     await privateWrite('config', config);
     await privateWrite('settings.json', JSON.stringify({ kubeconfig: configPath }));
-    const env: NodeJS.ProcessEnv = { ...process.env, ...variables, ZDOTDIR: directory, HISTFILE: historyPath };
+    const environment = agent ? {
+      SystemRoot: process.env.SystemRoot, SystemDrive: process.env.SystemDrive, ComSpec: process.env.ComSpec,
+      LANG: process.env.LANG, LC_ALL: process.env.LC_ALL, TERM: 'xterm-256color',
+      HOME: directory, USERPROFILE: directory, APPDATA: directory, LOCALAPPDATA: directory,
+      XDG_CONFIG_HOME: directory, XDG_CACHE_HOME: directory, TMPDIR: directory, TEMP: directory, TMP: directory,
+    } : process.env;
+    const env: NodeJS.ProcessEnv = { ...environment, ...variables, ZDOTDIR: directory, HISTFILE: historyPath };
     for (const name of ['BASH_ENV', 'ENV', 'PROMPT_COMMAND', 'PS1', 'PS2']) delete env[name];
     const assignments = Object.entries(variables).map(([key, value]) => `export ${key}=${shellQuote(value)}`).join('\n');
     const readonly = 'readonly KUBECONFIG KCM_KUBECONFIG KCM_SETTINGS';
@@ -111,7 +119,7 @@ export async function prepareIsolatedSession(context: WorkspaceContext, requeste
 export async function runIsolatedSession(session: IsolatedSession, stdio: StdioOptions = 'inherit'): Promise<number> {
   try {
     return await new Promise<number>((resolve, reject) => {
-      const child = spawn(session.executable, session.args, { env: session.env, stdio, shell: false });
+      const child = spawn(session.executable, session.args, { env: session.env, cwd: session.cwd, stdio, shell: false });
       const interrupt = () => { /* The foreground terminal also sends SIGINT to the child. */ };
       let killTimer: NodeJS.Timeout | undefined;
       const stop = () => {

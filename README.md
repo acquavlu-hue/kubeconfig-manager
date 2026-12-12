@@ -1,6 +1,6 @@
 # KubeContext
 
-App desktop per macOS, Windows e Linux per gestire i contesti Kubernetes da finestra, barra di sistema e CLI. KubeContext legge e modifica kubeconfig locali. Per operare sui cluster dalla shell servono `kubectl` o gli altri strumenti che usi abitualmente.
+App desktop per macOS, Windows e Linux per gestire i contesti Kubernetes da finestra, barra di sistema e CLI. KubeContext legge e modifica kubeconfig locali e permette di aprire sessioni isolate. kubectl e k9s si scaricano da **Preferenze → Strumenti gestiti** o dalla CLI.
 
 [Release e download](https://github.com/acquavlu-hue/kubeconfig-manager/releases) · [Guida alla pubblicazione](docs/pubblicazione.md) · [Licenza MIT](LICENSE) · [Licenze delle dipendenze](docs/licenze.md)
 
@@ -9,26 +9,27 @@ App desktop per macOS, Windows e Linux per gestire i contesti Kubernetes da fine
 Le release pubblicate sono disponibili nella [pagina GitHub Releases](https://github.com/acquavlu-hue/kubeconfig-manager/releases), insieme alle note di versione e a `SHA256SUMS.txt`. La CLI si installa separatamente con `npm link` come indicato sotto.
 
 - **macOS.** Scegli `arm64` per Apple Silicon o `x64` per Intel. Apri il DMG o estrai lo ZIP e trascina `KubeContext.app` in Applicazioni.
-- **Windows x64.** Estrai lo ZIP e avvia `KubeContext.exe` dalla cartella estratta.
-- **Linux x64.** Estrai l’archivio `tar.gz` e avvia `kubecontext-manager` dalla cartella estratta. Il runtime richiede le librerie di sistema di Electron.
+- **Windows x64.** Estrai lo ZIP e avvia `KubeContext.exe` dalla cartella estratta. È richiesto Microsoft Edge WebView2.
+- **Linux x64.** Estrai l’archivio `tar.gz` e avvia `./kubecontext` dalla cartella estratta. Sono richiesti WebKitGTK 4.1, GTK 3 e il supporto AppIndicator per la tray.
 
 ### Da sorgente
 
-Richiede Node.js **22.12+** e npm. Consigliato Node.js 24 LTS.
+Il desktop richiede Node.js **22.12+**, npm, Rust stabile e gli strumenti nativi della piattaforma. La CLI richiede Node.js e npm. [Prerequisiti Tauri](https://v2.tauri.app/start/prerequisites/)
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Il primo `npm ci` scarica anche il runtime Electron. Se il download è stato saltato, eseguire `npx install-electron`. In sviluppo il renderer si aggiorna automaticamente; dopo modifiche al processo main o al core riavviare `npm run dev`.
+La prima build desktop scarica le dipendenze Rust e il binario ufficiale Node.js per il processo che gestisce i kubeconfig. Il renderer si aggiorna automaticamente in sviluppo. Riavvia `npm run dev` dopo una modifica al core TypeScript.
 
 Per usare la build di produzione:
 
 ```sh
-npm run build
-npm start
+npm run dist
 ```
+
+Se la build segnala che `rustc` o `cargo` non è nel `PATH`, installa Rust stabile con [rustup](https://rustup.rs/) e riapri il terminale. Su macOS e Linux, con l’installazione predefinita di rustup, puoi anche attivarlo nella shell corrente con `. "$HOME/.cargo/env"`. Verifica con `rustc --version` e `cargo --version`, poi esegui di nuovo `npm run dist`. I pacchetti vengono salvati in `release/`.
 
 ## Funzionalità
 
@@ -40,12 +41,20 @@ npm start
 - Modifica del namespace e copia del comando CLI.
 - Tema **Sistema**, **Chiaro** o **Scuro** in **Preferenze → Aspetto**. La scelta viene salvata e il valore iniziale segue il sistema.
 - Shell isolata per il contesto scelto, dalla finestra e da `kcm shell`, con prompt dedicato e nessuno switch locale.
+- Terminale integrato con schede indipendenti, ricerca nell’output, temi chiaro/scuro e arresto delle sessioni.
+- k9s in sola lettura per default, con modalità completa selezionabile esplicitamente da UI e CLI.
+- Shell per agenti con kubeconfig separato, permessi RBAC di sola lettura su un namespace e token a scadenza.
+- Comandi rapidi di consultazione: risorse, describe, eventi, log (anche continui) e top.
+- Download di kubectl e k9s da fonti ufficiali, verifica SHA-256, versioni multiple e selezione condivisa fra app e CLI.
 - Menu tray con sottomenu per cliente, preferiti in cima, file di provenienza e selezione del contesto.
 - Scorciatoia globale `Cmd/Ctrl+Shift+K` per mostrare l’app; `Cmd/Ctrl+K` nella finestra per cercare. La scorciatoia globale dipende dal sistema operativo e dalla disponibilità della combinazione.
 - Scansione periodica delle cartelle e rilevamento delle modifiche esterne (circa 1,5 secondi per cartelle piccole), anche da `kubectl`.
 - Backup prima di ogni modifica, scrittura atomica e lock condiviso fra app e CLI.
 
 Chiudere la finestra lascia l’app nella tray. Per terminarla scegliere **Esci**. Su Linux la visibilità della tray dipende dal supporto del desktop environment/AppIndicator.
+
+La guida [Terminale, k9s e strumenti gestiti](docs/sessioni.md) descrive installazione, sessioni, comandi e limiti.
+Per delegare l’accesso a un agente, consulta [Shell e credenziali per agenti](docs/sessioni.md#shell-e-credenziali-per-agenti).
 
 ## CLI
 
@@ -205,11 +214,11 @@ Per ripristinare un backup, uscire dall’app e copiare il backup sul file origi
 npm test           # core e CLI: esclusivamente file temporanei
 npm run build     # controllo TypeScript e build di tutti i componenti
 npm run licenses  # inventario npm e avvisi di distribuzione in dist/licenses/
-npm run test:e2e  # dopo la build, avvia Electron e verifica UI, CLI, tray e isolamento
+npm run test:e2e  # dopo npm run dist, verifica il core desktop con il runtime incluso
 npm run package   # cartella app per il sistema corrente, in release/
 npm run dist      # pacchetti scaricabili per il sistema corrente
 ```
 
-Lo smoke test usa un workspace temporaneo e crea screenshot in `artifacts/`. La pipeline GitHub Actions prepara una release in bozza quando viene inviato un tag `vX.Y.Z` coerente con `package.json`. Per firme, verifica dei binari e messa online del sito consulta la [guida alla pubblicazione](docs/pubblicazione.md).
+Lo smoke test usa un workspace temporaneo e verifica la condivisione della configurazione tra il desktop e la CLI. La pipeline GitHub Actions prepara una release in bozza quando viene inviato un tag `vX.Y.Z` coerente con `package.json`. Per firme, verifica dei binari e pubblicazione del sito consulta la [guida alla pubblicazione](docs/pubblicazione.md).
 
 Per orientarti nel codice, consulta la [guida all’architettura](docs/architettura.md).

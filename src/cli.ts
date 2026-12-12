@@ -6,7 +6,11 @@ import { KubeconfigManager } from './core/kubeconfig';
 import { configPath, expandPath, saveConfigPath } from './core/settings';
 import { ContextWorkspace, contextId, selectFolder, STANDARD_FOLDER } from './core/workspace';
 import { environmentCommand } from './core/shell';
-import { prepareIsolatedSession, runIsolatedSession } from './core/isolated-shell';
+import { runIsolatedSession } from './core/isolated-shell';
+import { prepareOperation } from './core/operations';
+import { createAgent, listAgents, prepareAgentOperation, revokeAgent } from './core/agents';
+import { installTool, latestToolVersion, listTools, selectTool, toolName } from './core/tools';
+import type { QuickAction } from './shared/operations';
 import { shellQuote } from './shared/shell-quote';
 import type { Snapshot, WorkspaceContext, WorkspaceSnapshot } from './shared/types';
 const isWorkspace = (state: Snapshot): state is WorkspaceSnapshot => Array.isArray((state as WorkspaceSnapshot).folders);
@@ -24,6 +28,18 @@ const help = `KubeContext · kcm
   kcm use <nome>                           Cambia il contesto attivo
   kcm shell [<nome>] [--folder <cliente>]   Apre una shell isolata, senza switch locale
       [--file <kubeconfig>] [--shell bash|zsh|powershell]
+  kcm k9s [<nome>] [--namespace <ns>]       K9s isolato in sola lettura
+      [--full-access]                      Abilita le operazioni consentite da RBAC
+  kcm agent create --context <admin> --namespace <ns> [--duration 30]
+  kcm agent list [--json]                  Mostra le identità agente salvate
+  kcm agent shell <id>                     Apre una shell con il kubeconfig agente
+  kcm agent revoke <id> --context <admin>  Revoca l’identità e rimuove il file locale
+  kcm inspect [<nome>] --action <azione>   resources|describe|events|logs|top
+      [--resource pods] [--name <pod>] [--container <nome>] [--follow] [--tail 200]
+  kcm tools list                          Elenca versioni gestite
+  kcm tools install <kubectl|k9s> [--tool-version vX.Y.Z]
+  kcm tools use <kubectl|k9s> --tool-version vX.Y.Z
+  kcm tools latest <kubectl|k9s>            Consulta l’ultima versione stabile
   kcm import <file> [--prefix <prefisso>]    Importa un kubeconfig
   kcm add <nome> --server <url>             Aggiunge un contesto
       [--namespace <ns>] [--ca <file>] [--token-stdin]
@@ -56,12 +72,58 @@ async function run(): Promise<void> {
       names: { type: 'boolean' },
       folder: { type: 'string' }, file: { type: 'string' }, shell: { type: 'string' },
       name: { type: 'string' }, 'no-recursive': { type: 'boolean' },
+      'full-access': { type: 'boolean' }, 'tool-version': { type: 'string' },
+      action: { type: 'string' }, resource: { type: 'string' }, container: { type: 'string' },
+      follow: { type: 'boolean' }, tail: { type: 'string' },
+      duration: { type: 'string' },
     },
   });
   if (values.version) { console.log(version); return; }
   if (values.help || !positionals.length) { console.log(help); return; }
   const [command, argument] = positionals;
   const workspace = new ContextWorkspace(values.kubeconfig);
+  if (command === 'agent') {
+    const [, action, id] = positionals;
+    if (positionals.length > 3) throw new Error('Usa kcm agent create|list|shell|revoke.');
+    if (action === 'list' && !id) {
+      const profiles = await listAgents();
+      if (values.json) console.log(JSON.stringify(profiles, null, 2));
+      else for (const profile of profiles) console.log(`${profile.id}\t${profile.namespace}\t${profile.expiresAt}\t${display(profile.configPath)}`);
+      return;
+    }
+    if (action === 'shell' && id) {
+      process.exitCode = await runIsolatedSession(await prepareAgentOperation(id, values.shell));
+      return;
+    }
+    if ((action !== 'create' || id) && (action !== 'revoke' || !id)) throw new Error('Usa kcm agent create|list|shell|revoke.');
+    if (!values.context) throw new Error('Specifica --context <contesto amministrativo>.');
+    const context = await workspace.find(values.context, values.folder, values.file);
+    if (action === 'revoke') {
+      await revokeAgent(context, id);
+      console.log(values.json ? JSON.stringify({ id, revoked: true }) : `Identità revocata: ${id}`);
+    } else {
+      if (!values.namespace) throw new Error('Specifica --namespace <namespace>.');
+      const profile = await createAgent(context, values.namespace, values.duration === undefined ? 30 : Number(values.duration));
+      console.log(values.json ? JSON.stringify(profile, null, 2) : `${profile.id}\n${display(profile.configPath)}\nScade il ${profile.expiresAt}`);
+    }
+    return;
+  }
+  if (command === 'tools') {
+    const [, action, target] = positionals;
+    if (positionals.length > 3) throw new Error('Troppi argomenti. Usa kcm tools list|install|use|latest.');
+    let result;
+    if (action === 'list' && !target) result = await listTools();
+    else {
+      const name = toolName(target);
+      if (action === 'install') result = await installTool(name, values['tool-version'] || 'latest');
+      else if (action === 'use' && values['tool-version']) result = await selectTool(name, values['tool-version']);
+      else if (action === 'latest') { console.log(await latestToolVersion(name)); return; }
+      else throw new Error('Usa kcm tools list|install|use|latest. Per use specifica --tool-version.');
+    }
+    if (values.json) console.log(JSON.stringify(result, null, 2));
+    else for (const tool of result) console.log(`${tool.name}: ${tool.selected || 'non selezionato'}\n${tool.installed.map(item => `  ${item.version}  ${item.path}`).join('\n')}`);
+    return;
+  }
   if (command === 'folder') {
     const [, action, target, path] = positionals;
     if (positionals.length > 4) throw new Error('Troppi argomenti. Usa kcm --help.');
@@ -90,8 +152,8 @@ async function run(): Promise<void> {
     if (shell === 'zsh') console.log(`#compdef kcm
 _kcm() {
   if (( CURRENT == 2 )); then
-    compadd list current use shell import add namespace path folder env completion
-  elif [[ $words[2] == use || $words[2] == shell ]]; then
+    compadd list current use shell k9s inspect tools import add namespace path folder env completion
+  elif [[ $words[2] == use || $words[2] == shell || $words[2] == k9s || $words[2] == inspect ]]; then
     local -a contexts
     contexts=("\${(@f)$(kcm list --names)}")
     compadd -- "\${contexts[@]}"
@@ -103,8 +165,8 @@ compdef _kcm kcm`);
     else if (shell === 'bash') console.log(`_kcm() {
   local current="\${COMP_WORDS[COMP_CWORD]}"
   if [[ $COMP_CWORD == 1 ]]; then
-    COMPREPLY=( $(compgen -W 'list current use shell import add namespace path folder env completion' -- "$current") )
-  elif [[ \${COMP_WORDS[1]} == use || \${COMP_WORDS[1]} == shell ]]; then
+    COMPREPLY=( $(compgen -W 'list current use shell k9s inspect tools import add namespace path folder env completion' -- "$current") )
+  elif [[ \${COMP_WORDS[1]} == use || \${COMP_WORDS[1]} == shell || \${COMP_WORDS[1]} == k9s || \${COMP_WORDS[1]} == inspect ]]; then
     local line
     COMPREPLY=()
     while IFS= read -r line; do [[ "$line" == "$current"* ]] && COMPREPLY+=("$line"); done < <(kcm list --names)
@@ -112,8 +174,8 @@ compdef _kcm kcm`);
 }
 complete -F _kcm kcm`);
     else if (shell === 'fish') console.log(`complete -c kcm -f
-complete -c kcm -n '__fish_use_subcommand' -a 'list current use shell import add namespace path folder env completion'
-complete -c kcm -n '__fish_seen_subcommand_from use shell' -a '(kcm list --names)'`);
+complete -c kcm -n '__fish_use_subcommand' -a 'list current use shell k9s inspect tools import add namespace path folder env completion'
+complete -c kcm -n '__fish_seen_subcommand_from use shell k9s inspect' -a '(kcm list --names)'`);
     else throw new Error('Shell supportate: bash, zsh, fish.');
     return;
   }
@@ -171,8 +233,10 @@ complete -c kcm -n '__fish_seen_subcommand_from use shell' -a '(kcm list --names
       console.log(values.json ? JSON.stringify(state) : `Contesto attivo: ${display(state.current)}`);
       break;
     }
-    case 'shell': {
-      if (values.json) throw new Error('kcm shell apre una sessione interattiva e non supporta --json.');
+    case 'shell':
+    case 'k9s':
+    case 'inspect': {
+      if (values.json) throw new Error('Le sessioni operative non supportano --json.');
       let context: WorkspaceContext;
       if (direct) {
         const state = await direct.snapshot();
@@ -185,7 +249,12 @@ complete -c kcm -n '__fish_seen_subcommand_from use shell' -a '(kcm list --names
         if (!selected) throw new Error('Indica un contesto: kcm shell <nome> [--folder <cliente>].');
         context = await workspace.find(argument ? selected : { id: selected }, values.folder, values.file);
       }
-      const session = await prepareIsolatedSession(context, values.shell);
+      const session = await prepareOperation(context, {
+        contextId: context.id, kind: command === 'inspect' ? 'command' : command,
+        shell: values.shell, namespace: values.namespace, fullAccess: values['full-access'],
+        action: values.action as QuickAction, resource: values.resource, name: values.name,
+        container: values.container, follow: values.follow, tail: values.tail === undefined ? undefined : Number(values.tail),
+      }, process.cwd());
       process.exitCode = await runIsolatedSession(session);
       break;
     }
