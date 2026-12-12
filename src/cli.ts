@@ -8,6 +8,7 @@ import { ContextWorkspace, contextId, selectFolder, STANDARD_FOLDER } from './co
 import { environmentCommand } from './core/shell';
 import { runIsolatedSession } from './core/isolated-shell';
 import { prepareOperation } from './core/operations';
+import { createAgent, listAgents, prepareAgentOperation, revokeAgent } from './core/agents';
 import { installTool, latestToolVersion, listTools, selectTool, toolName } from './core/tools';
 import type { QuickAction } from './shared/operations';
 import { shellQuote } from './shared/shell-quote';
@@ -29,6 +30,10 @@ const help = `KubeContext · kcm
       [--file <kubeconfig>] [--shell bash|zsh|powershell]
   kcm k9s [<nome>] [--namespace <ns>]       K9s isolato in sola lettura
       [--full-access]                      Abilita le operazioni consentite da RBAC
+  kcm agent create --context <admin> --namespace <ns> [--duration 30]
+  kcm agent list [--json]                  Mostra le identità agente salvate
+  kcm agent shell <id>                     Apre una shell con il kubeconfig agente
+  kcm agent revoke <id> --context <admin>  Revoca l’identità e rimuove il file locale
   kcm inspect [<nome>] --action <azione>   resources|describe|events|logs|top
       [--resource pods] [--name <pod>] [--container <nome>] [--follow] [--tail 200]
   kcm tools list                          Elenca versioni gestite
@@ -70,12 +75,39 @@ async function run(): Promise<void> {
       'full-access': { type: 'boolean' }, 'tool-version': { type: 'string' },
       action: { type: 'string' }, resource: { type: 'string' }, container: { type: 'string' },
       follow: { type: 'boolean' }, tail: { type: 'string' },
+      duration: { type: 'string' },
     },
   });
   if (values.version) { console.log(version); return; }
   if (values.help || !positionals.length) { console.log(help); return; }
   const [command, argument] = positionals;
   const workspace = new ContextWorkspace(values.kubeconfig);
+  if (command === 'agent') {
+    const [, action, id] = positionals;
+    if (positionals.length > 3) throw new Error('Usa kcm agent create|list|shell|revoke.');
+    if (action === 'list' && !id) {
+      const profiles = await listAgents();
+      if (values.json) console.log(JSON.stringify(profiles, null, 2));
+      else for (const profile of profiles) console.log(`${profile.id}\t${profile.namespace}\t${profile.expiresAt}\t${display(profile.configPath)}`);
+      return;
+    }
+    if (action === 'shell' && id) {
+      process.exitCode = await runIsolatedSession(await prepareAgentOperation(id, values.shell));
+      return;
+    }
+    if ((action !== 'create' || id) && (action !== 'revoke' || !id)) throw new Error('Usa kcm agent create|list|shell|revoke.');
+    if (!values.context) throw new Error('Specifica --context <contesto amministrativo>.');
+    const context = await workspace.find(values.context, values.folder, values.file);
+    if (action === 'revoke') {
+      await revokeAgent(context, id);
+      console.log(values.json ? JSON.stringify({ id, revoked: true }) : `Identità revocata: ${id}`);
+    } else {
+      if (!values.namespace) throw new Error('Specifica --namespace <namespace>.');
+      const profile = await createAgent(context, values.namespace, values.duration === undefined ? 30 : Number(values.duration));
+      console.log(values.json ? JSON.stringify(profile, null, 2) : `${profile.id}\n${display(profile.configPath)}\nScade il ${profile.expiresAt}`);
+    }
+    return;
+  }
   if (command === 'tools') {
     const [, action, target] = positionals;
     if (positionals.length > 3) throw new Error('Troppi argomenti. Usa kcm tools list|install|use|latest.');

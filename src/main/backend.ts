@@ -4,6 +4,7 @@ import { ContextWorkspace } from '../core/workspace';
 import { openIsolatedTerminal, prepareDesktopSession } from '../core/isolated-shell';
 import { MAX_FILE_BYTES } from '../core/files';
 import { prepareOperation } from '../core/operations';
+import { createAgent, listAgents, prepareAgentOperation, revokeAgent } from '../core/agents';
 import { installTool, listTools, latestToolVersion, selectTool, toolName } from '../core/tools';
 import type { SessionRequest } from '../shared/operations';
 import type { AddContextInput, ThemePreference } from '../shared/types';
@@ -23,6 +24,17 @@ function handle(operation: string, handler: Handler) {
   handlers.set(operation, handler);
 }
 function registerHandlers() {
+  handle('agent-list', async id => listAgents(await workspace.find({ id: string(id, 10000) })));
+  handle('agent-create', async (id, namespace, minutes) => {
+    const context = await workspace.find({ id: string(id, 10000) });
+    if (typeof minutes !== 'number') throw new Error('Durata non valida.');
+    return createAgent(context, string(namespace, 63), minutes);
+  });
+  handle('agent-revoke', async (contextId, id) => {
+    const context = await workspace.find({ id: string(contextId, 10000) });
+    await revokeAgent(context, string(id, 50));
+    return null;
+  });
   handle('tools-list', listTools);
   handle('tools-latest', async name => latestToolVersion(toolName(name)));
   handle('tools-install', async (name, version) => installTool(toolName(name), string(version, 40)));
@@ -30,6 +42,10 @@ function registerHandlers() {
   handle('prepare-session', async input => {
     if (!input || typeof input !== 'object') throw new Error('Sessione non valida.');
     const request = input as SessionRequest;
+    if (request.kind === 'agent') {
+      const { cleanup: _cleanup, ...session } = await prepareAgentOperation(string(request.contextId, 50));
+      return session;
+    }
     const context = await workspace.find({ id: string(request.contextId, 10000) });
     const { cleanup: _cleanup, ...session } = await prepareOperation(context, request);
     return session;

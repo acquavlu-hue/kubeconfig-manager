@@ -29,6 +29,8 @@ Per usare la build di produzione:
 npm run dist
 ```
 
+Se la build segnala che `rustc` o `cargo` non è nel `PATH`, installa Rust stabile con [rustup](https://rustup.rs/) e riapri il terminale. Su macOS e Linux, con l’installazione predefinita di rustup, puoi anche attivarlo nella shell corrente con `. "$HOME/.cargo/env"`. Verifica con `rustc --version` e `cargo --version`, poi esegui di nuovo `npm run dist`. I pacchetti vengono salvati in `release/`.
+
 ## Funzionalità
 
 - Cartelle clienti/tenant collegate al filesystem, separate dal kubeconfig Standard.
@@ -41,6 +43,7 @@ npm run dist
 - Shell isolata per il contesto scelto, dalla finestra e da `kcm shell`, con prompt dedicato e nessuno switch locale.
 - Terminale integrato con schede indipendenti, ricerca nell’output, temi chiaro/scuro e arresto delle sessioni.
 - k9s in sola lettura per default, con modalità completa selezionabile esplicitamente da UI e CLI.
+- Shell per agenti con kubeconfig separato, permessi RBAC di sola lettura su un namespace e token a scadenza.
 - Comandi rapidi di consultazione: risorse, describe, eventi, log (anche continui) e top.
 - Download di kubectl e k9s da fonti ufficiali, verifica SHA-256, versioni multiple e selezione condivisa fra app e CLI.
 - Menu tray con sottomenu per cliente, preferiti in cima, file di provenienza e selezione del contesto.
@@ -51,6 +54,7 @@ npm run dist
 Chiudere la finestra lascia l’app nella tray. Per terminarla scegliere **Esci**. Su Linux la visibilità della tray dipende dal supporto del desktop environment/AppIndicator.
 
 La guida [Terminale, k9s e strumenti gestiti](docs/sessioni.md) descrive installazione, sessioni, comandi e limiti.
+Per delegare l’accesso a un agente, consulta [Shell e credenziali per agenti](docs/sessioni.md#shell-e-credenziali-per-agenti).
 
 ## CLI
 

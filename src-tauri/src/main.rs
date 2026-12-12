@@ -77,7 +77,8 @@ fn request(window: &WebviewWindow, backend: &Backend, operation: &str, args: Vec
 
 #[tauri::command]
 async fn desktop_request(window: WebviewWindow, backend: State<'_, Backend>, operation: String, args: Vec<Value>) -> Result<Value, String> {
-    if window.label() != "main" {
+    let terminal_window = window.label().starts_with(terminal::WINDOW_PREFIX);
+    if window.label() != "main" && !(terminal_window && matches!(operation.as_str(), "get-theme" | "copy-text")) {
         return Err("Richiesta non autorizzata.".into());
     }
     if operation == "prepare-session" { return Err("Usa il gestore di sessioni native.".into()); }
@@ -95,9 +96,16 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(Sessions::default())
-        .invoke_handler(tauri::generate_handler![desktop_request, terminal::terminal_start, terminal::terminal_write,
-            terminal::terminal_resize, terminal::terminal_ack, terminal::terminal_stop])
+        .invoke_handler(tauri::generate_handler![desktop_request, terminal::terminal_start, terminal::terminal_read,
+            terminal::terminal_info, terminal::terminal_detach, terminal::terminal_reattach,
+            terminal::terminal_write, terminal::terminal_resize, terminal::terminal_stop, terminal::terminal_release])
         .on_window_event(|window, event| {
+            if let Some(id) = window.label().strip_prefix(terminal::WINDOW_PREFIX) {
+                if matches!(event, WindowEvent::Destroyed) && window.state::<Sessions>().return_to_dock(id) {
+                    show_window(window.app_handle());
+                }
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.app_handle().tray_by_id("kcm").is_some() {
                     api.prevent_close();

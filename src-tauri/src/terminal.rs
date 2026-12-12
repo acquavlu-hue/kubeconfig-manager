@@ -2,12 +2,19 @@ use crate::backend::Backend;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::HashMap, io::{Read, Write}, path::PathBuf,
+use std::{collections::{HashMap, VecDeque}, io::{Read, Write}, path::PathBuf,
     sync::{Arc, Condvar, Mutex, atomic::{AtomicBool, Ordering}}, thread, time::{Duration, Instant}};
-use tauri::{ipc::Channel, State, WebviewWindow};
+use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+#[cfg(unix)]
+use std::os::fd::{AsRawFd, BorrowedFd};
 
 const MAX_SESSIONS: usize = 12;
-const WINDOW_CHUNKS: u64 = 32; // At most 256 KiB awaiting renderer acknowledgement.
+const CHUNK_BYTES: usize = 8192;
+const WINDOW_CHUNKS: u64 = 32;
+const HISTORY_CHUNKS: usize = 128;
+const READ_CHUNKS: usize = 4;
+pub const WINDOW_PREFIX: &str = "terminal-";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,15 +27,51 @@ struct Prepared {
 pub struct SessionInfo {
     id: String, label: String, namespace: String, kind: String, read_only: bool, command: String,
 }
-#[derive(Serialize, Clone)]
-#[serde(tag = "event", rename_all = "camelCase")]
-pub enum TerminalEvent {
-    Data { sequence: u64, data: Vec<u8> },
-    Exit { code: u32 },
-    Error { message: String },
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalBatch {
+    cursor: u64,
+    data: Vec<u8>,
+    truncated: bool,
+    interrupted: bool,
+    detached: bool,
+    exit_code: Option<u32>,
 }
+
 #[derive(Default)]
-struct Flow { sent: u64, acknowledged: u64, closed: bool }
+struct Flow {
+    sent: u64,
+    acknowledged: u64,
+    history: VecDeque<Vec<u8>>,
+    closed: bool,
+    release: bool,
+    window_open: bool,
+    detached: bool,
+    exit_code: Option<u32>,
+    interrupted: bool,
+}
+
+impl Flow {
+    fn push(&mut self, data: Vec<u8>) {
+        self.sent += 1;
+        self.history.push_back(data);
+        if self.history.len() > HISTORY_CHUNKS { self.history.pop_front(); }
+    }
+
+    fn read(&self, cursor: u64) -> TerminalBatch {
+        let oldest = self.sent - self.history.len() as u64;
+        let truncated = cursor < oldest;
+        let start = cursor.clamp(oldest, self.sent);
+        let chunks: Vec<_> = self.history.iter().skip((start - oldest) as usize).take(READ_CHUNKS).collect();
+        let cursor = start + chunks.len() as u64;
+        TerminalBatch {
+            cursor, data: chunks.into_iter().flatten().copied().collect(),
+            truncated, interrupted: cursor == self.sent && self.interrupted, detached: self.detached,
+            exit_code: if cursor == self.sent { self.exit_code } else { None },
+        }
+    }
+}
+
 struct Session {
     child: Mutex<Box<dyn Child + Send + Sync>>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -36,12 +79,45 @@ struct Session {
     flow: (Mutex<Flow>, Condvar),
     directory: PathBuf,
     pid: Option<u32>,
+    info: SessionInfo,
 }
 impl Session {
-    fn kill_tree(&self) {
+    fn read(&self, cursor: u64, detached: bool, known_detached: bool) -> TerminalBatch {
+        let mut flow = self.flow.0.lock().unwrap();
+        if detached && flow.window_open && !flow.detached {
+            flow.detached = true;
+            self.flow.1.notify_all();
+        }
+        if detached == flow.detached && cursor > flow.acknowledged && cursor <= flow.sent {
+            flow.acknowledged = cursor;
+            self.flow.1.notify_all();
+        }
+        let (flow, _) = self.flow.1.wait_timeout_while(flow, Duration::from_millis(450), |flow|
+            cursor == flow.sent && flow.exit_code.is_none() && known_detached == flow.detached && !flow.release
+        ).unwrap();
+        flow.read(cursor)
+    }
+
+    fn check_input_owner(&self, detached: bool) -> Result<(), String> {
+        let flow = self.flow.0.lock().unwrap();
+        if detached != flow.detached { return Err("La sessione è aperta nell’altra finestra.".into()); }
+        if flow.closed { return Err("Sessione terminata.".into()); }
+        Ok(())
+    }
+
+    fn terminate_processes(&self) {
         if let Some(pid) = self.pid {
             #[cfg(unix)]
-            unsafe { libc::kill(-(pid as i32), libc::SIGKILL); }
+            {
+                let foreground = self.master.lock().ok()
+                    .and_then(|master| master.as_ref()?.process_group_leader());
+                unsafe {
+                    if let Some(group) = foreground.filter(|group| *group != pid as i32) {
+                        libc::kill(-group, libc::SIGKILL);
+                    }
+                    libc::kill(-(pid as i32), libc::SIGKILL);
+                }
+            }
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
@@ -53,39 +129,89 @@ impl Session {
         if let Ok(mut child) = self.child.lock() { let _ = child.kill(); }
     }
     fn stop(&self) {
-        if let Ok(mut flow) = self.flow.0.lock() { flow.closed = true; self.flow.1.notify_all(); }
-        self.kill_tree();
+        let mut flow = self.flow.0.lock().unwrap();
+        if flow.closed { return; }
+        flow.closed = true;
+        self.flow.1.notify_all();
+        drop(flow);
+        self.terminate_processes();
         self.close_pty();
     }
     fn close_pty(&self) {
-        if let Ok(mut master) = self.master.lock() { master.take(); }
+        let master = self.master.lock().ok().and_then(|mut master| master.take());
+        drop(master);
     }
 }
 
 #[derive(Clone, Default)]
-pub struct Sessions(Arc<Mutex<HashMap<String, Arc<Session>>>>, Arc<AtomicBool>);
+pub struct Sessions {
+    sessions: Arc<Mutex<HashMap<String, Arc<Session>>>>,
+    shutting_down: Arc<AtomicBool>,
+    startup: Arc<Mutex<()>>,
+}
 impl Sessions {
-    pub fn count(&self) -> usize { self.0.lock().map(|sessions| sessions.len()).unwrap_or(0) }
-    pub fn shutting_down(&self) -> bool { self.1.load(Ordering::SeqCst) }
+    pub fn count(&self) -> usize {
+        self.sessions.lock().unwrap().values().filter(|session| session.flow.0.lock().unwrap().exit_code.is_none()).count()
+    }
+    pub fn return_to_dock(&self, id: &str) -> bool {
+        if let Ok(session) = self.get(id) {
+            let mut flow = session.flow.0.lock().unwrap();
+            let restore_focus = flow.detached && !flow.release && !self.shutting_down();
+            flow.window_open = false;
+            flow.detached = false;
+            session.flow.1.notify_all();
+            return restore_focus;
+        }
+        false
+    }
+    fn release(&self, id: &str) -> Option<Arc<Session>> {
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions.get(id)?.clone();
+        let mut flow = session.flow.0.lock().unwrap();
+        flow.release = true;
+        session.flow.1.notify_all();
+        if flow.exit_code.is_some() { sessions.remove(id); return None; }
+        drop(flow);
+        Some(session)
+    }
+    pub fn shutting_down(&self) -> bool { self.shutting_down.load(Ordering::SeqCst) }
     pub fn stop_all(&self) {
-        self.1.store(true, Ordering::SeqCst);
-        let sessions: Vec<_> = self.0.lock().map(|sessions| sessions.values().cloned().collect()).unwrap_or_default();
+        self.shutting_down.store(true, Ordering::SeqCst);
+        let sessions: Vec<_> = self.sessions.lock().map(|sessions| sessions.values().cloned().collect()).unwrap_or_default();
         for session in &sessions { session.stop(); }
         // Exit handlers must finish cleanup before the OS tears down worker threads.
         let until = Instant::now() + Duration::from_secs(3);
         while self.count() > 0 && Instant::now() < until { thread::sleep(Duration::from_millis(20)); }
     }
     fn get(&self, id: &str) -> Result<Arc<Session>, String> {
-        self.0.lock().map_err(|_| "Sessioni non disponibili.")?.get(id).cloned().ok_or("Sessione terminata.".into())
+        self.sessions.lock().map_err(|_| "Sessioni non disponibili.")?.get(id).cloned().ok_or("Sessione terminata.".into())
     }
-    fn start<F>(&self, prepare: F, events: Channel<TerminalEvent>, cols: u16, rows: u16) -> Result<SessionInfo, String>
+    fn start<F>(&self, prepare: F, cols: u16, rows: u16) -> Result<SessionInfo, String>
     where F: FnOnce() -> Result<Prepared, String> {
-        let mut sessions = self.0.lock().map_err(|_| "Sessioni non disponibili.")?;
+        let _startup = self.startup.lock().map_err(|_| "Sessioni non disponibili.")?;
         if self.shutting_down() { return Err("KubeContext si sta chiudendo.".into()); }
-        if sessions.len() >= MAX_SESSIONS { return Err("Massimo 12 sessioni aperte. Chiudi una scheda e riprova.".into()); }
+        if self.sessions.lock().map_err(|_| "Sessioni non disponibili.")?.len() >= MAX_SESSIONS {
+            return Err("Massimo 12 sessioni aperte. Chiudi una scheda e riprova.".into());
+        }
         let prepared = prepare()?;
+        let mut sessions = self.sessions.lock().unwrap();
+        if self.shutting_down() {
+            drop(sessions);
+            let _ = std::fs::remove_dir_all(&prepared.directory);
+            return Err("KubeContext si sta chiudendo.".into());
+        }
+        let info = SessionInfo { id: uuid::Uuid::new_v4().to_string(), label: prepared.label.clone(),
+            namespace: prepared.namespace.clone(), kind: prepared.kind.clone(), read_only: prepared.read_only, command: prepared.command.clone() };
         let opened = (|| {
             let pair = native_pty_system().openpty(size(cols, rows)).map_err(|error| error.to_string())?;
+            #[cfg(unix)]
+            let reader = {
+                let fd = pair.master.as_raw_fd().ok_or("PTY non disponibile.")?;
+                // The master owns the descriptor until we have duplicated it.
+                let owned = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned().map_err(|error| error.to_string())?;
+                std::fs::File::from(owned)
+            };
+            #[cfg(not(unix))]
             let reader = pair.master.try_clone_reader().map_err(|error| error.to_string())?;
             let writer = pair.master.take_writer().map_err(|error| error.to_string())?;
             let mut command = CommandBuilder::new(&prepared.executable);
@@ -97,52 +223,60 @@ impl Sessions {
             drop(pair.slave);
             let pid = child.process_id();
             Ok::<_, String>((Arc::new(Session { child: Mutex::new(child), master: Mutex::new(Some(pair.master)), writer: Mutex::new(writer),
-                flow: (Mutex::new(Flow::default()), Condvar::new()), directory: prepared.directory.clone(), pid }), reader))
+                flow: (Mutex::new(Flow::default()), Condvar::new()), directory: prepared.directory.clone(), pid, info: info.clone() }), reader))
         })();
         let (session, mut reader) = match opened {
             Ok(pair) => pair,
             Err(error) => { let _ = std::fs::remove_dir_all(&prepared.directory); return Err(error); }
         };
-        let id = uuid::Uuid::new_v4().to_string();
-        sessions.insert(id.clone(), session.clone());
+        sessions.insert(info.id.clone(), session.clone());
         drop(sessions);
         let output_session = session.clone();
-        let output_events = events.clone();
         let output = thread::spawn(move || {
-            let mut bytes = [0u8; 8192];
+            let mut bytes = [0u8; CHUNK_BYTES];
             loop {
                 let mut flow = output_session.flow.0.lock().unwrap();
                 while !flow.closed && flow.sent - flow.acknowledged >= WINDOW_CHUNKS {
                     flow = output_session.flow.1.wait(flow).unwrap();
                 }
-                let closed = flow.closed;
+                #[cfg(unix)]
+                if flow.closed { break; }
                 drop(flow);
+                #[cfg(unix)]
+                {
+                    let mut descriptor = libc::pollfd { fd: reader.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                    let ready = unsafe { libc::poll(&mut descriptor, 1, 150) };
+                    if ready == 0 { continue; }
+                    if ready < 0 {
+                        if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted { continue; }
+                        break;
+                    }
+                }
                 match reader.read(&mut bytes) {
                     Ok(0) | Err(_) => break,
                     Ok(count) => {
-                        // ConPTY's synchronous close needs its output pipe drained even after cancellation.
-                        if closed { continue; }
-                        let sequence = { let mut flow = output_session.flow.0.lock().unwrap(); flow.sent += 1; flow.sent };
-                        if output_events.send(TerminalEvent::Data { sequence, data: bytes[..count].to_vec() }).is_err() {
-                            output_session.stop(); break;
+                        let mut flow = output_session.flow.0.lock().unwrap();
+                        // ConPTY needs the pipe drained even during shutdown.
+                        if !flow.closed {
+                            flow.push(bytes[..count].to_vec());
+                            output_session.flow.1.notify_all();
                         }
                     }
                 }
             }
         });
         let registry = self.clone();
-        let finished_id = id.clone();
+        let finished_id = info.id.clone();
         thread::spawn(move || {
             let code = loop {
                 let status = session.child.lock().unwrap().try_wait();
                 match status {
                     Ok(Some(status)) => break status.exit_code(),
-                    Err(error) => { let _ = events.send(TerminalEvent::Error { message: error.to_string() }); break 1; }
+                    Err(_) => break 1,
                     _ => thread::sleep(Duration::from_millis(100)),
                 }
             };
-            // End descendants even if a shell left background commands running.
-            session.kill_tree();
+            session.terminate_processes();
             #[cfg(windows)]
             {
                 let closing = session.clone();
@@ -151,63 +285,136 @@ impl Sessions {
             // Give the reader time to drain final output, but never wait forever for a hidden/reloaded UI.
             let until = Instant::now() + Duration::from_secs(2);
             while !output.is_finished() && Instant::now() < until { thread::sleep(Duration::from_millis(20)); }
-            if !output.is_finished() {
-                let _ = events.send(TerminalEvent::Error { message: "Output finale interrotto: il terminale non risponde. Riduci la quantità di dati richiesta.".into() });
-            }
+            let interrupted = !output.is_finished() && !session.flow.0.lock().unwrap().closed;
             session.stop();
-            let _ = output.join();
+            if output.is_finished() { let _ = output.join(); }
             let _ = std::fs::remove_dir_all(&session.directory);
-            registry.0.lock().unwrap().remove(&finished_id);
-            let _ = events.send(TerminalEvent::Exit { code });
+            let mut sessions = registry.sessions.lock().unwrap();
+            let mut flow = session.flow.0.lock().unwrap();
+            flow.interrupted = interrupted;
+            flow.exit_code = Some(code);
+            if flow.release { sessions.remove(&finished_id); }
+            session.flow.1.notify_all();
         });
-        Ok(SessionInfo { id, label: prepared.label, namespace: prepared.namespace, kind: prepared.kind,
-            read_only: prepared.read_only, command: prepared.command })
+        Ok(info)
     }
 }
 fn size(cols: u16, rows: u16) -> PtySize {
     PtySize { cols: cols.clamp(2, 500), rows: rows.clamp(2, 200), pixel_width: 0, pixel_height: 0 }
 }
-fn authorize(window: &WebviewWindow) -> Result<(), String> {
+fn view(window: &WebviewWindow, id: &str) -> Result<bool, String> {
+    if window.label() == "main" { return Ok(false); }
+    if window.label().strip_prefix(WINDOW_PREFIX) == Some(id) { return Ok(true); }
+    Err("Richiesta non autorizzata.".into())
+}
+
+fn main_only(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == "main" { Ok(()) } else { Err("Richiesta non autorizzata.".into()) }
 }
+
 #[tauri::command]
 pub async fn terminal_start(window: WebviewWindow, backend: State<'_, Backend>, sessions: State<'_, Sessions>, request: Value,
-    events: Channel<TerminalEvent>, cols: u16, rows: u16) -> Result<SessionInfo, String> {
-    authorize(&window)?;
-    let backend = backend.inner().clone(); let sessions = sessions.inner().clone();
+    cols: u16, rows: u16) -> Result<SessionInfo, String> {
+    main_only(&window)?;
+    let backend = backend.inner().clone();
+    let sessions = sessions.inner().clone();
     tauri::async_runtime::spawn_blocking(move || sessions.start(|| {
         serde_json::from_value(backend.call("prepare-session", vec![request])?)
             .map_err(|_| "Preparazione della sessione non valida.".to_string())
-    }, events, cols, rows)).await.map_err(|error| error.to_string())?
+    }, cols, rows)).await.map_err(|error| error.to_string())?
 }
+
 #[tauri::command]
-pub async fn terminal_write(window: WebviewWindow, sessions: State<'_, Sessions>, id: String, data: String) -> Result<(), String> {
-    authorize(&window)?;
+pub async fn terminal_read(window: WebviewWindow, sessions: State<'_, Sessions>, id: String, cursor: u64, known_detached: bool) -> Result<TerminalBatch, String> {
+    let detached = view(&window, &id)?;
+    let session = sessions.get(&id)?;
+    tauri::async_runtime::spawn_blocking(move || Ok(session.read(cursor, detached, known_detached)))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn terminal_info(window: WebviewWindow, sessions: State<'_, Sessions>, id: String) -> Result<SessionInfo, String> {
+    view(&window, &id)?;
+    Ok(sessions.get(&id)?.info.clone())
+}
+
+#[tauri::command]
+pub async fn terminal_detach(window: WebviewWindow, sessions: State<'_, Sessions>, id: String) -> Result<(), String> {
+    main_only(&window)?;
+    let session = sessions.get(&id)?;
+    let app = window.app_handle();
+    let label = format!("{WINDOW_PREFIX}{id}");
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.unminimize();
+        return window.set_focus().map_err(|error| error.to_string());
+    }
+    let title = format!("KubeContext — {}", session.info.label);
+    {
+        let mut flow = session.flow.0.lock().unwrap();
+        if flow.release { return Err("Sessione chiusa.".into()); }
+        if flow.window_open { return Ok(()); }
+        flow.window_open = true;
+    }
+    match WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+        .title(title).inner_size(1080., 720.).min_inner_size(500., 320.).build() {
+        Ok(detached) => {
+            let released = session.flow.0.lock().unwrap().release;
+            if released { let _ = detached.close(); }
+            Ok(())
+        }
+        Err(error) => {
+            sessions.return_to_dock(&id);
+            Err(error.to_string())
+        }
+    }
+}
+
+#[tauri::command]
+pub fn terminal_reattach(window: WebviewWindow, id: String) -> Result<(), String> {
+    if !view(&window, &id)? { return Err("Richiesta non autorizzata.".into()); }
+    window.close().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn terminal_write(window: WebviewWindow, sessions: State<'_, Sessions>, id: String, data: Vec<u8>) -> Result<(), String> {
+    let detached = view(&window, &id)?;
     if data.len() > 65536 { return Err("Input troppo lungo.".into()); }
     let session = sessions.get(&id)?;
-    tauri::async_runtime::spawn_blocking(move || session.writer.lock().map_err(|_| "Sessione non disponibile.".to_string())?
-        .write_all(data.as_bytes()).map_err(|error| error.to_string())).await.map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        session.check_input_owner(detached)?;
+        let mut writer = session.writer.lock().map_err(|_| "Sessione non disponibile.".to_string())?;
+        writer.write_all(&data).and_then(|_| writer.flush()).map_err(|error| error.to_string())
+    }).await.map_err(|error| error.to_string())?
 }
+
 #[tauri::command]
 pub fn terminal_resize(window: WebviewWindow, sessions: State<'_, Sessions>, id: String, cols: u16, rows: u16) -> Result<(), String> {
-    authorize(&window)?;
-    if let Some(master) = sessions.get(&id)?.master.lock().map_err(|_| "Sessione non disponibile.")?.as_ref() {
+    let detached = view(&window, &id)?;
+    let session = sessions.get(&id)?;
+    session.check_input_owner(detached)?;
+    if let Some(master) = session.master.lock().map_err(|_| "Sessione non disponibile.")?.as_ref() {
         master.resize(size(cols, rows)).map_err(|error| error.to_string())?;
     }
     Ok(())
 }
-#[tauri::command]
-pub fn terminal_ack(window: WebviewWindow, sessions: State<'_, Sessions>, id: String, sequence: u64) -> Result<(), String> {
-    authorize(&window)?;
-    let session = sessions.get(&id)?;
-    let mut flow = session.flow.0.lock().map_err(|_| "Sessione non disponibile.")?;
-    if sequence > flow.acknowledged && sequence <= flow.sent { flow.acknowledged = sequence; session.flow.1.notify_all(); }
-    Ok(())
-}
+
 #[tauri::command]
 pub async fn terminal_stop(window: WebviewWindow, sessions: State<'_, Sessions>, id: String) -> Result<(), String> {
-    authorize(&window)?;
+    view(&window, &id)?;
     if let Ok(session) = sessions.get(&id) {
+        tauri::async_runtime::spawn_blocking(move || session.stop()).await.map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn terminal_release(window: WebviewWindow, sessions: State<'_, Sessions>, id: String) -> Result<(), String> {
+    main_only(&window)?;
+    let session = sessions.release(&id);
+    if let Some(detached) = window.app_handle().get_webview_window(&format!("{WINDOW_PREFIX}{id}")) {
+        let _ = detached.close();
+    }
+    if let Some(session) = session {
         tauri::async_runtime::spawn_blocking(move || session.stop()).await.map_err(|error| error.to_string())?;
     }
     Ok(())
@@ -216,9 +423,6 @@ pub async fn terminal_stop(window: WebviewWindow, sessions: State<'_, Sessions>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
-    use tauri::ipc::InvokeResponseBody;
-
     fn prepared(script: &str) -> Prepared {
         let directory = std::env::temp_dir().join(format!("kcm-pty-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();
@@ -233,29 +437,16 @@ mod tests {
         Prepared { cwd: directory.to_string_lossy().into_owned(), directory, executable, args, env,
             label: "Acme/prod".into(), namespace: "payments".into(), kind: "shell".into(), read_only: false, command: "fixture shell".into() }
     }
-    fn channel() -> (Channel<TerminalEvent>, mpsc::Receiver<Value>) {
-        let (sender, receiver) = mpsc::channel();
-        (Channel::new(move |body| {
-            if let InvokeResponseBody::Json(json) = body { let _ = sender.send(serde_json::from_str(&json).unwrap()); }
-            Ok(())
-        }), receiver)
-    }
-    fn drain(registry: &Sessions, id: &str, receiver: &mpsc::Receiver<Value>) -> (String, u64) {
-        let mut output = String::new();
+    fn drain(session: &Session) -> (String, u32) {
+        let mut bytes = Vec::new();
+        let mut cursor = 0;
+        let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let event = receiver.recv_timeout(Duration::from_secs(15)).expect("PTY event timed out");
-            match event["event"].as_str().unwrap() {
-                "data" => {
-                    let bytes: Vec<u8> = serde_json::from_value(event["data"].clone()).unwrap();
-                    output.push_str(&String::from_utf8_lossy(&bytes));
-                    if let Ok(session) = registry.get(id) {
-                        let mut flow = session.flow.0.lock().unwrap();
-                        flow.acknowledged = event["sequence"].as_u64().unwrap(); session.flow.1.notify_all();
-                    }
-                }
-                "exit" => return (output, event["code"].as_u64().unwrap()),
-                _ => panic!("PTY error: {event}"),
-            }
+            assert!(Instant::now() < deadline, "PTY output timed out");
+            let batch = session.read(cursor, false, false);
+            bytes.extend(batch.data);
+            cursor = batch.cursor;
+            if let Some(code) = batch.exit_code { return (String::from_utf8_lossy(&bytes).into_owned(), code); }
         }
     }
     #[test]
@@ -265,12 +456,11 @@ mod tests {
             "Write-Output $env:KCM_TEST_LABEL; $value = Read-Host; Write-Output ('GOT:' + $value); exit 17"
         } else { "printf '%s\\n' \"$KCM_TEST_LABEL\"; read -r value; printf 'GOT:%s\\n' \"$value\"; exit 17" });
         let directory = prepared.directory.clone();
-        let (events, receiver) = channel();
-        let info = registry.start(|| Ok(prepared), events, 80, 24).unwrap();
+        let info = registry.start(|| Ok(prepared), 80, 24).unwrap();
         let session = registry.get(&info.id).unwrap();
         session.master.lock().unwrap().as_ref().unwrap().resize(size(100, 30)).unwrap();
         session.writer.lock().unwrap().write_all(b"hello\r").unwrap();
-        let (output, code) = drain(&registry, &info.id, &receiver);
+        let (output, code) = drain(&session);
         assert!(output.contains("Acme/prod"), "{output}");
         assert!(output.contains("GOT:hello"), "{output}");
         assert_eq!(code, 17); assert_eq!(registry.count(), 0); assert!(!directory.exists());
@@ -281,8 +471,7 @@ mod tests {
         let prepared = prepared(if cfg!(windows) { "while ($true) { Write-Output ('x' * 4096) }" }
             else { "while :; do printf '%04096d\\n' 1; done" });
         let directory = prepared.directory.clone();
-        let (events, _receiver) = channel();
-        let info = registry.start(|| Ok(prepared), events, 80, 24).unwrap();
+        let info = registry.start(|| Ok(prepared), 80, 24).unwrap();
         thread::sleep(Duration::from_millis(200));
         let session = registry.get(&info.id).unwrap();
         assert!(session.flow.0.lock().unwrap().sent <= WINDOW_CHUNKS);
@@ -296,8 +485,67 @@ mod tests {
         let mut prepared = prepared("exit 0");
         prepared.executable = "/does/not/exist/kcm-shell".into();
         let directory = prepared.directory.clone();
-        let (events, _) = channel();
-        assert!(registry.start(|| Ok(prepared), events, 80, 24).is_err());
+        assert!(registry.start(|| Ok(prepared), 80, 24).is_err());
         assert_eq!(registry.count(), 0); assert!(!directory.exists());
+    }
+
+    #[test]
+    fn existing_session_is_available_during_preparation() {
+        let registry = Sessions::default();
+        let first = prepared(if cfg!(windows) { "Read-Host" } else { "read -r value" });
+        let info = registry.start(|| Ok(first), 80, 24).unwrap();
+        let (ready, preparing) = std::sync::mpsc::channel();
+        let (resume, paused) = std::sync::mpsc::channel();
+        let starting = registry.clone();
+        let pending = thread::spawn(move || {
+            starting.start(|| {
+                ready.send(()).unwrap();
+                paused.recv_timeout(Duration::from_secs(3)).unwrap();
+                Err("Preparazione annullata.".into())
+            }, 80, 24)
+        });
+        preparing.recv_timeout(Duration::from_secs(3)).unwrap();
+        let existing = registry.sessions.try_lock().unwrap();
+        assert!(existing.contains_key(&info.id));
+        drop(existing);
+        resume.send(()).unwrap();
+        assert!(pending.join().unwrap().is_err());
+        registry.stop_all();
+    }
+
+    #[test]
+    fn detached_view_takes_control_and_dock_resumes_the_same_pty() {
+        let registry = Sessions::default();
+        let prepared = prepared(if cfg!(windows) { "$one = Read-Host; $two = Read-Host; Write-Output ($one + ':' + $two)" }
+            else { "read -r one; read -r two; printf 'RESULT:%s:%s\\n' \"$one\" \"$two\"" });
+        let info = registry.start(|| Ok(prepared), 80, 24).unwrap();
+        let session = registry.get(&info.id).unwrap();
+        session.check_input_owner(false).unwrap();
+        session.flow.0.lock().unwrap().window_open = true;
+        assert!(session.read(0, true, false).detached);
+        assert!(session.check_input_owner(false).is_err());
+        session.check_input_owner(true).unwrap();
+        session.writer.lock().unwrap().write_all(b"detached\r").unwrap();
+        registry.return_to_dock(&info.id);
+        assert!(!session.read(0, true, true).detached, "a stale detached read must not reclaim control");
+        session.check_input_owner(false).unwrap();
+        session.writer.lock().unwrap().write_all(b"docked\r").unwrap();
+        let (output, code) = drain(&session);
+        assert!(output.contains("detached:docked"), "{output}");
+        assert_eq!(code, 0);
+        assert!(registry.release(&info.id).is_none());
+        assert!(registry.get(&info.id).is_err());
+    }
+
+    #[test]
+    fn a_new_view_can_replay_bounded_output_without_consuming_the_dock_cursor() {
+        let mut flow = Flow::default();
+        for n in 0..HISTORY_CHUNKS + 8 { flow.push(vec![n as u8]); }
+        let batch = flow.read(0);
+        assert!(batch.truncated);
+        assert_eq!(batch.cursor, 8 + READ_CHUNKS as u64);
+        assert_eq!(batch.data, [8, 9, 10, 11]);
+        assert_eq!(flow.read(batch.cursor).data, [12, 13, 14, 15]);
+        assert_eq!(flow.read(8).data, batch.data);
     }
 }

@@ -104,7 +104,7 @@ async function validateInstalled(directory: string, binary: string, name: ToolNa
   if (metadata.name !== name || metadata.version !== version || metadata.platform !== process.platform || metadata.arch !== process.arch) throw new Error('Installazione non valida per questo sistema.');
   const file = join(directory, binary);
   await access(file, constants.X_OK);
-  if (await hashFile(file) !== metadata.binarySha256) throw new Error(`Installazione ${name} ${version} modificata. Reinstalla lo strumento.`);
+  if (await hashFile(file) !== metadata.binarySha256) throw new Error(`Installazione ${name} ${version} modificata. Sposta la cartella ${directory} e reinstalla la versione.`);
   return file;
 }
 export async function listTools(): Promise<ToolStatus[]> {

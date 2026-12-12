@@ -4,7 +4,7 @@ export interface ToolStatus { name: ToolName; selected: string; installed: Insta
 export type QuickAction = 'resources' | 'describe' | 'events' | 'logs' | 'top';
 export interface SessionRequest {
   contextId: string;
-  kind: 'shell' | 'k9s' | 'command';
+  kind: 'shell' | 'k9s' | 'command' | 'agent';
   namespace?: string;
   fullAccess?: boolean;
   shell?: string;
@@ -15,6 +15,14 @@ export interface SessionRequest {
   follow?: boolean;
   tail?: number;
 }
+export const AGENT_DURATIONS = [15, 30, 60] as const;
+export interface AgentProfile {
+  id: string;
+  contextId: string;
+  namespace: string;
+  expiresAt: string;
+  configPath: string;
+}
 export interface SessionInfo {
   id: string;
   label: string;
@@ -23,5 +31,12 @@ export interface SessionInfo {
   readOnly: boolean;
   command: string;
 }
-export type TerminalEvent = { event: 'data'; sequence: number; data: number[] }
-  | { event: 'exit'; code: number } | { event: 'error'; message: string };
+export const TERMINAL_WINDOW_PREFIX = 'terminal-';
+export interface TerminalBatch {
+  cursor: number;
+  data: number[];
+  truncated: boolean;
+  interrupted: boolean;
+  detached: boolean;
+  exitCode: number | null;
+}

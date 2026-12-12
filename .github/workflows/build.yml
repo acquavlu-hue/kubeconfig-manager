@@ -30,7 +30,8 @@ jobs:
           node --input-type=module <<'NODE'
           import { existsSync, readFileSync } from 'node:fs';
           const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
-          if (!/^\d+\.\d+\.\d+$/.test(manifest.version) || process.env.RELEASE_TAG !== `v${manifest.version}`) {
+          const tag = process.env.RELEASE_TAG;
+          if (!/^\d+\.\d+\.\d+$/.test(manifest.version) || tag !== `v${manifest.version}`) {
             throw new Error('Il tag deve corrispondere alla versione stabile in package.json (es. v0.3.0).');
           }
           if (!manifest.license || manifest.license === 'UNLICENSED' || !existsSync('LICENSE') || !readFileSync('LICENSE', 'utf8').trim()) {
@@ -38,6 +39,11 @@ jobs:
           }
           const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
           if (lock.packages[''].license !== manifest.license) throw new Error('Aggiorna la licenza nel lockfile.');
+          if (lock.version !== manifest.version || lock.packages[''].version !== manifest.version) {
+            throw new Error('Aggiorna la versione nel lockfile npm.');
+          }
+          const notes = `docs/releases/${tag}.md`;
+          if (!existsSync(notes) || !readFileSync(notes, 'utf8').trim()) throw new Error(`Aggiungi le note della release in ${notes}.`);
           NODE
 
   native:
@@ -136,6 +142,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: KubeContext-*
@@ -153,6 +162,6 @@ jobs:
           shopt -s nullglob
           assets=(KubeContext-* RUST-DEPENDENCIES-* RUST-NOTICES-* DEPENDENCIES.json THIRD-PARTY-NOTICES.txt LICENSE.node.txt *.crate)
           sha256sum -- "${assets[@]}" > SHA256SUMS.txt
-          gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes \
+          gh release create "$RELEASE_TAG" --verify-tag --draft --notes-file "../docs/releases/$RELEASE_TAG.md" \
             --title "KubeContext $RELEASE_TAG" \
             "${assets[@]}" SHA256SUMS.txt

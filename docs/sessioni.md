@@ -18,19 +18,27 @@ I download provengono da `dl.k8s.io` per kubectl e dalle release GitHub di `dera
 
 Per kubectl scegli una versione entro una minor dal server Kubernetes. In questa prima implementazione la selezione della versione è globale; l’assegnazione automatica per raccolta, la rimozione delle versioni e una configurazione dedicata del proxy restano evoluzioni successive. I download richiedono accesso alle fonti ufficiali; dopo l’installazione gli strumenti sono utilizzabili offline, nei limiti della raggiungibilità del cluster e dell’autenticazione.
 
+Se la verifica dell’hash fallisce, chiudi le sessioni che usano quella versione, sposta la cartella della versione fuori da `tools/<strumento>/` e installala di nuovo da **Preferenze → Strumenti gestiti**.
+
 ## Sessioni nella UI
 
 Seleziona un contesto e scegli **Terminale integrato**, **Apri k9s** o **Comandi rapidi**. Il launcher mostra cliente, contesto e namespace di destinazione. Il namespace scelto vale solo per la nuova sessione.
 
 Ogni scheda riceve una copia temporanea privata con il solo contesto selezionato. Selezionare altri contesti o cambiare pagina lascia le sessioni esistenti al loro contesto iniziale. I file originali e la selezione condivisa di KubeContext restano invariati. Il namespace nell’intestazione indica il valore iniziale: eventuali cambiamenti effettuati dentro shell o k9s non vengono sincronizzati con l’intestazione.
 
-Sono disponibili fino a 12 schede, con un buffer di 5000 righe per terminale. L’output verso il renderer ha una finestra limitata con acknowledgement, così un produttore veloce non accresce indefinitamente la coda IPC. La ricerca agisce sul buffer ancora disponibile. Puoi copiare la selezione e incollare tramite i normali comandi del terminale; sono ammessi al massimo 1 MB per singolo input. `Cmd/Ctrl+K` dentro il terminale viene lasciato alla shell.
+Trascina il bordo superiore del pannello per cambiarne l’altezza. **Massimizza terminale** gli dà tutta la finestra principale. **Stacca in una finestra** apre la stessa sessione in una finestra ridimensionabile. Usa **Riaggancia al pannello** o chiudi la finestra staccata per tornare alla scheda. La X sulla scheda termina la sessione.
+
+Su macOS e Linux, i processi avviati in un gruppo separato in background possono continuare dopo la chiusura della scheda.
+
+Sono disponibili fino a 12 schede, con un buffer di 5000 righe per terminale. La finestra staccata ricostruisce l’output disponibile dal buffer recente che l’app conserva per ogni sessione. Nelle schede shell e comandi rapidi puoi cercare nell’output. Puoi copiare la selezione e incollare tramite i normali comandi del terminale. La coda di input è limitata a 1 MB.
 
 Il pulsante di arresto termina il processo; la X termina e chiude la scheda. Le schede concluse mantengono l’output finché non le chiudi. Nascondere la finestra nella tray mantiene le sessioni. Uscire con sessioni attive richiede di scegliere **Termina ed esci** nel dialogo nativo. L’uscita normale elimina i kubeconfig temporanei. Un crash o un arresto forzato dell’app può lasciare file temporanei: trattali come credenziali; il recupero automatico di sessioni dopo un crash non è implementato.
 
 ## k9s
 
 L’avvio usa `--kubeconfig`, `--context`, `--namespace` e, per default, `--readonly`. Per usare le operazioni di modifica seleziona **Modalità completa** nel launcher. Configurazione e log k9s sono specifici della sessione.
+
+La scheda dà il focus a k9s all’apertura. Puoi premere `?` per l’aiuto e `:q` seguito da Invio per uscire. Quando ridimensioni o stacchi la scheda, k9s aggiorna la propria interfaccia alle dimensioni disponibili.
 
 ```sh
 kcm k9s prod --folder Acme --namespace payments
@@ -56,6 +64,28 @@ I comandi CLI ereditano il terminale chiamante e ne restituiscono l’exit code.
 La prima versione richiede di inserire i nomi delle risorse/pod/container. La selezione guidata tramite interrogazione del cluster è un’evoluzione successiva. `top` richiede le API delle metriche; errori RBAC, API non disponibili e autenticazione sono mostrati nell’output del comando.
 
 I plugin di autenticazione del kubeconfig continuano a usare i percorsi originali e devono essere installati: scaricare kubectl e k9s non installa AWS CLI, gcloud, kubelogin o altri provider. Le preferenze kuberc rimangono abilitate per rispettare le policy sui plugin di autenticazione; per i comandi generati l’app specifica kubeconfig, contesto e namespace esplicitamente.
+
+## Shell e credenziali per agenti
+
+1. Seleziona un contesto amministrativo e apri **Shell per agenti**.
+2. Scegli un namespace esistente e una durata di 15, 30 o 60 minuti. Premi **Crea kubeconfig in sola lettura**.
+3. Premi **Apri shell** per usare la credenziale in una scheda dedicata. Per un agente che gira separatamente, usa **Copia percorso** e imposta `KUBECONFIG` al file indicato nell’ambiente del suo processo.
+4. Per ritirare l’accesso prima della scadenza, premi **Revoca** dal contesto amministrativo di origine. Puoi scollegare e ricollegare la sua raccolta. Dopo la scadenza, usa la stessa azione per rimuovere le risorse residue.
+
+```sh
+kcm agent create --context admin --namespace team --duration 30 --json
+kcm agent list --json
+kcm agent shell <id>
+kcm agent revoke <id> --context admin
+```
+
+Puoi selezionare la sorgente amministrativa con `--folder`, `--file` o `--kubeconfig`. L’output JSON contiene ID, percorso e scadenza, utili per un’integrazione automatizzata. Il file è una credenziale e va passato solo all’agente autorizzato.
+
+KubeContext crea un ServiceAccount, un Role e un RoleBinding nel namespace. Il Role consente la lettura delle risorse operative elencate nella policy e dei log dei pod. Non concede accesso a Secret, ConfigMap, RBAC, esecuzione nei pod o port forwarding. Kubernetes può mantenere i permessi standard di discovery e consultazione dei propri privilegi. Il cluster deve usare HTTPS con verifica TLS e supportare TokenRequest e SelfSubjectRulesReview. Il contesto amministrativo deve poter leggere i binding di tutto il cluster e creare o eliminare le risorse necessarie nel namespace.
+
+La verifica rifiuta binding aggiuntivi applicabili ai gruppi dell’identità e controlla i permessi effettivi con il token appena emesso. La scadenza mostrata viene dal server. Il token scade anche se la shell è ancora aperta e la scadenza non elimina le risorse Kubernetes. La revoca rimuove il binding, il ServiceAccount e il Role. Se il server non conferma la rimozione, il profilo resta disponibile per riprovare. Le regole di autorizzazione del cluster possono cambiare dopo la verifica. [RBAC Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) · [Token dei ServiceAccount](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/)
+
+La shell parte con HOME e kubeconfig temporanei e con un ambiente essenziale. Esegue processi con i permessi dell’utente del sistema operativo. Per un agente non fidato, esegui il processo in un ambiente separato e rendi disponibile solo il kubeconfig dedicato.
 
 ## Verifica
 
