@@ -1,6 +1,6 @@
 [package]
 name = "kubecontext"
-version = "0.4.0"
+version = "0.4.2"
 description = "Desktop, tray and CLI Kubernetes context manager"
 authors = ["Luca Acquaviva"]
 license = "MIT"
