@@ -121,9 +121,10 @@ impl Session {
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
+                if matches!(self.child.lock().unwrap().try_wait(), Ok(Some(_))) { return; }
                 let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
                 let _ = std::process::Command::new(PathBuf::from(system).join("System32/taskkill.exe"))
-                    .args(["/PID", &pid.to_string(), "/T", "/F"]).creation_flags(0x08000000).status();
+                    .args(["/PID", &pid.to_string(), "/T", "/F"]).creation_flags(0x08000000).output();
             }
         }
         if let Ok(mut child) = self.child.lock() { let _ = child.kill(); }
@@ -438,30 +439,102 @@ mod tests {
         Prepared { cwd: directory.to_string_lossy().into_owned(), directory, executable, args, env,
             label: "Acme/prod".into(), namespace: "payments".into(), kind: "shell".into(), read_only: false, command: "fixture shell".into() }
     }
-    fn drain(session: &Session) -> (String, u32) {
-        let mut bytes = Vec::new();
-        let mut cursor = 0;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            assert!(Instant::now() < deadline, "PTY output timed out");
-            let batch = session.read(cursor, false, false);
-            bytes.extend(batch.data);
-            cursor = batch.cursor;
-            if let Some(code) = batch.exit_code { return (String::from_utf8_lossy(&bytes).into_owned(), code); }
+    // Act as the VT host in tests, where no xterm view is connected.
+    struct TestTerminal<'a> {
+        session: &'a Session,
+        bytes: Vec<u8>,
+        cursor: u64,
+    }
+
+    impl<'a> TestTerminal<'a> {
+        fn new(session: &'a Session) -> Self {
+            let mut terminal = Self { session, bytes: Vec::new(), cursor: 0 };
+            if cfg!(windows) {
+                terminal.wait_for(b"\x1b[6n", false);
+            }
+            terminal
+        }
+
+        fn read(&mut self, detached: bool) -> Option<u32> {
+            let batch = self.session.read(self.cursor, detached, detached);
+            let previous_len = self.bytes.len();
+            self.bytes.extend(batch.data);
+            self.cursor = batch.cursor;
+            if batch.exit_code.is_none() {
+                let replies: &[(&[u8], &[u8])] = &[
+                    (b"\x1b[6n", b"\x1b[1;1R"),
+                    (b"\x1b[c", b"\x1b[?1;2c"),
+                ];
+                for (request, reply) in replies {
+                    // A request can start at the end of one PTY chunk and finish in the next.
+                    let start = previous_len.saturating_sub(request.len() - 1);
+                    if self.bytes[start..].windows(request.len()).any(|window| window == *request) {
+                        self.session.writer.lock().unwrap().write_all(reply).unwrap();
+                    }
+                }
+            }
+            batch.exit_code
+        }
+
+        fn wait_for(&mut self, marker: &[u8], detached: bool) {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !self.bytes.windows(marker.len()).any(|window| window == marker) {
+                assert!(Instant::now() < deadline, "PTY did not emit {marker:?}. Output: {:?}", String::from_utf8_lossy(&self.bytes));
+                assert!(self.read(detached).is_none(), "PTY exited while waiting for {marker:?}");
+            }
+        }
+
+        fn drain(mut self) -> (String, u32) {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                assert!(Instant::now() < deadline, "PTY output timed out. Output: {:?}", String::from_utf8_lossy(&self.bytes));
+                if let Some(code) = self.read(false) {
+                    return (String::from_utf8_lossy(&self.bytes).into_owned(), code);
+                }
+            }
         }
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_client_replies_to_split_vt_query() {
+        let registry = Sessions::default();
+        let script = r#"
+            stty -echo -icanon min 1 time 0 || exit 1
+            printf '\033['
+            dd bs=1 count=1 of=/dev/null 2>/dev/null
+            printf '6n'
+            cursor=$(dd bs=1 count=6 2>/dev/null)
+            [ "$cursor" = "$(printf '\033[1;1R')" ] || exit 2
+            printf '\033[c'
+            attributes=$(dd bs=1 count=7 2>/dev/null)
+            [ "$attributes" = "$(printf '\033[?1;2c')" ] || exit 3
+            printf 'KCM_HOST_READY\n'
+        "#;
+        let info = registry.start(|| Ok(prepared(script)), 80, 24).unwrap();
+        let session = registry.get(&info.id).unwrap();
+        let mut terminal = TestTerminal::new(&session);
+        terminal.wait_for(b"\x1b[", false);
+        session.writer.lock().unwrap().write_all(b"x").unwrap();
+        let (output, code) = terminal.drain();
+        assert_eq!(code, 0, "{output:?}");
+        assert!(output.contains("KCM_HOST_READY"));
+    }
+
     #[test]
     fn pty_streams_input_output_resizes_and_cleans_up_after_exit() {
         let registry = Sessions::default();
         let prepared = prepared(if cfg!(windows) {
-            "Write-Output $env:KCM_TEST_LABEL; $value = Read-Host; Write-Output ('GOT:' + $value); exit 17"
-        } else { "printf '%s\\n' \"$KCM_TEST_LABEL\"; read -r value; printf 'GOT:%s\\n' \"$value\"; exit 17" });
+            "Write-Output $env:KCM_TEST_LABEL; $value = Read-Host KCM_READY; Write-Output ('GOT:' + $value); exit 17"
+        } else { "printf '%s\\nKCM_READY\\n' \"$KCM_TEST_LABEL\"; read -r value; printf 'GOT:%s\\n' \"$value\"; exit 17" });
         let directory = prepared.directory.clone();
         let info = registry.start(|| Ok(prepared), 80, 24).unwrap();
         let session = registry.get(&info.id).unwrap();
+        let mut terminal = TestTerminal::new(&session);
         session.master.lock().unwrap().as_ref().unwrap().resize(size(100, 30)).unwrap();
+        terminal.wait_for(b"KCM_READY", false);
         session.writer.lock().unwrap().write_all(b"hello\r").unwrap();
-        let (output, code) = drain(&session);
+        let (output, code) = terminal.drain();
         assert!(output.contains("Acme/prod"), "{output}");
         assert!(output.contains("GOT:hello"), "{output}");
         assert_eq!(code, 17); assert_eq!(registry.count(), 0); assert!(!directory.exists());
@@ -474,12 +547,13 @@ mod tests {
         let directory = prepared.directory.clone();
         let info = registry.start(|| Ok(prepared), 80, 24).unwrap();
         let session = registry.get(&info.id).unwrap();
+        let _terminal = TestTerminal::new(&session);
         {
             let flow = session.flow.0.lock().unwrap();
             let (flow, _) = session.flow.1.wait_timeout_while(flow, Duration::from_secs(10), |flow|
-                flow.sent < WINDOW_CHUNKS && flow.exit_code.is_none()
+                flow.sent - flow.acknowledged < WINDOW_CHUNKS && flow.exit_code.is_none()
             ).unwrap();
-            assert_eq!(flow.sent, WINDOW_CHUNKS, "the reader must reach the backpressure limit");
+            assert_eq!(flow.sent - flow.acknowledged, WINDOW_CHUNKS, "the reader must reach the backpressure limit");
         }
         registry.stop_all();
         assert_eq!(registry.count(), 0, "the stopped process must release its session");
@@ -501,6 +575,8 @@ mod tests {
         let registry = Sessions::default();
         let first = prepared(if cfg!(windows) { "Read-Host" } else { "read -r value" });
         let info = registry.start(|| Ok(first), 80, 24).unwrap();
+        let session = registry.get(&info.id).unwrap();
+        let _terminal = TestTerminal::new(&session);
         let (ready, preparing) = std::sync::mpsc::channel();
         let (resume, paused) = std::sync::mpsc::channel();
         let starting = registry.clone();
@@ -523,22 +599,25 @@ mod tests {
     #[test]
     fn detached_view_takes_control_and_dock_resumes_the_same_pty() {
         let registry = Sessions::default();
-        let prepared = prepared(if cfg!(windows) { "$one = Read-Host; $two = Read-Host; Write-Output ($one + ':' + $two)" }
-            else { "read -r one; read -r two; printf 'RESULT:%s:%s\\n' \"$one\" \"$two\"" });
+        let prepared = prepared(if cfg!(windows) { "$one = Read-Host KCM_FIRST; $two = Read-Host KCM_SECOND; Write-Output ('RESULT:' + $one + ':' + $two)" }
+            else { "printf 'KCM_FIRST\\n'; read -r one; printf 'KCM_SECOND\\n'; read -r two; printf 'RESULT:%s:%s\\n' \"$one\" \"$two\"" });
         let info = registry.start(|| Ok(prepared), 80, 24).unwrap();
         let session = registry.get(&info.id).unwrap();
+        let mut terminal = TestTerminal::new(&session);
+        terminal.wait_for(b"KCM_FIRST", false);
         session.check_input_owner(false).unwrap();
         session.flow.0.lock().unwrap().window_open = true;
         assert!(session.read(0, true, false).detached);
         assert!(session.check_input_owner(false).is_err());
         session.check_input_owner(true).unwrap();
         session.writer.lock().unwrap().write_all(b"detached\r").unwrap();
+        terminal.wait_for(b"KCM_SECOND", true);
         registry.return_to_dock(&info.id);
         assert!(!session.read(0, true, true).detached, "a stale detached read must not reclaim control");
         session.check_input_owner(false).unwrap();
         session.writer.lock().unwrap().write_all(b"docked\r").unwrap();
-        let (output, code) = drain(&session);
-        assert!(output.contains("detached:docked"), "{output}");
+        let (output, code) = terminal.drain();
+        assert!(output.contains("RESULT:detached:docked"), "{output}");
         assert_eq!(code, 0);
         assert!(registry.release(&info.id).is_none());
         assert!(registry.get(&info.id).is_err());
