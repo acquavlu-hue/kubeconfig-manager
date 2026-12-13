@@ -19,11 +19,11 @@ Quando la versione, il codice e la licenza di progetto sono su `main`, crea il t
 
 ```sh
 git fetch origin main
-git tag -a v0.4.0 origin/main -m 'KubeContext 0.4.0'
-git push origin v0.4.0
+git tag -a v0.4.2 origin/main -m 'KubeContext 0.4.2'
+git push origin v0.4.2
 ```
 
-Il tag deve coincidere con `package.json`. GitHub Actions esegue test, build e controlli licenze, poi usa le [note della 0.4.0](releases/v0.4.0.md) per creare una release in bozza con questi asset.
+Il tag deve coincidere con `package.json`. GitHub Actions esegue test, build e controlli licenze, poi usa le [note della 0.4.2](releases/v0.4.2.md) per creare una release in bozza con questi asset.
 
 | Piattaforma | Asset |
 | --- | --- |
